@@ -149,3 +149,13 @@ test('forecast item validation makes the planning decision explicit and rejects 
     { planning_move: 'continue', strand: 'number operations', planning_reason: '', title: 'More Division', description: 'Continue division.' },
   ], [{ subject: 'math' }]), /explicit instructional reason/)
 })
+
+
+test('forecast validation rejects identical title for a deferred unfinished lesson without forbidding new instruction', () => {
+  const slots = [{ subject: 'math' }]
+  const context = { deferred_lessons: [{ subject: 'math', title: 'Multi-Step Errors' }] }
+  const proposed = { title: 'Multi-Step Errors', description: 'Try the same problems.', planning_move: 'branch', strand: 'whole numbers' }
+  assert.throws(() => validateInstructionalForecastItems([proposed], slots, context), /deferred unfinished lesson/)
+  const accepted = validateInstructionalForecastItems([{ ...proposed, title: 'Visual Fraction Equivalence', description: 'Use strips to compare equal portions.', strand: 'fractions' }], slots, context)
+  assert.equal(accepted[0].title, 'Visual Fraction Equivalence')
+})

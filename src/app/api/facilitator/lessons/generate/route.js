@@ -152,6 +152,12 @@ function buildPrompt({ title, subject, difficulty, grade, description, notes, vo
   "test": [{"id": "reserved-test-1", "objectiveId": "objective-1", "question": "held-out question assessing exactly this learning objective", "expectedAny": ["correct result or defensible reference explanation"], "keywords": ["key idea"], "minKeywords": 1}]
 }
 
+ACCESSIBLE MASTERY REQUIREMENTS (all difficulty levels):
+- Treat the broad curriculum statement as a sequence of teachable skills, not a requirement to teach every subskill in one lesson. Choose a small coherent set of observable objectives that fit the lesson title and description; do not claim mastery of unassessed skills.
+- Sequence prerequisites before combined tasks. Teach a single operation or idea with a concrete example before expecting multi-step application. Use short, self-contained prompts that keep all necessary information present; avoid relying on memory of a previous question.
+- In teachingNotes include a practical recovery strategy for a lost step or misunderstood instruction, and a different representation or smaller prerequisite if the first explanation fails. Do not simply repeat the same task.
+- Preserve the actual grade-appropriate target and independent test contract. Do not remove essential reasoning or multi-step requirements from an objective that explicitly requires them; independent questions remain held out, unassisted and aligned to the specific skills taught.
+
 FACTUAL ACCURACY REQUIREMENTS:
 - All vocabulary definitions must be scientifically and academically accurate
 - All questions and answers must be factually correct

@@ -1,8 +1,8 @@
 export const WEBB_PACING_REMINDERS = Object.freeze({
-  1: "I'm right here if you need help. Just ask me if you're stuck.",
-  2: "If you need help, it's important to tell me what you're having trouble with so I can help.",
-  3: "Remember to pay attention to how much time you're spending on this lesson. If you're stuck, ask me and we'll work through it.",
-  4: "We need to get back to work soon. If I still don't hear from you, I'll need to let your facilitator know.",
+  1: "Look back at the last thing I asked you to do. Start with that.",
+  2: "Tell me one thought you have so far, or which part is hard to put into words.",
+  3: "Work on just the next part. If you're stuck, tell me what you need.",
+  4: "Please try the next part or tell me where you're stuck. If we can't continue, I'll ask your facilitator to check in.",
 })
 
 export const DEFAULT_WEBB_PACING_SETTINGS = Object.freeze({

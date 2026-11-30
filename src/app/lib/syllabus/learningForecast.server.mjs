@@ -2,7 +2,7 @@ import { resolveCalendarContext } from '../calendarDate.mjs'
 import { loadRecentMasteryReports } from './masteryReports.server.mjs'
 import { composeSyllabusLessonTimeline } from './lessonTimeline.mjs'
 import { loadSyllabusTimelineInputs } from './lessonTimelineInputs.server.mjs'
-import { buildInstructionalForecastPlan, buildLearningForecastSnapshot, instructionalWeekIsFilled } from './learningForecast.mjs'
+import { buildInstructionalForecastPlan, buildLearningForecastSnapshot, instructionalWeekIsFilled, repeatedUnfinishedLessons, filterRepeatedCarryProposals } from './learningForecast.mjs'
 import { instructionalForecastMode } from './forecastWindow.mjs'
 import { addSyllabusDays, startOfSyllabusWeek } from './timeline.mjs'
 import { SyllabusError, validateSnapshot } from './schema.mjs'
@@ -53,7 +53,9 @@ export async function createLearningForecastProposal({
     throw new SyllabusError('This week requires facilitator confirmation before forecasting.', 409, 'FORECAST_CONFIRMATION_REQUIRED')
   }
   const existing = await repository.findLatestLearningForecastProposal(syllabus.id, activeRevision.id)
-  const existingProposalItems = existing ? await repository.listForecastItems(existing.id) : []
+  const rawProposalItems = existing ? await repository.listForecastItems(existing.id) : []
+  const repeated = repeatedUnfinishedLessons({ timelineItems, forecastItems: inputs.forecastItems, today: calendar.today })
+  const existingProposalItems = filterRepeatedCarryProposals(rawProposalItems, repeated)
   const currentWeekStart = startOfSyllabusWeek(calendar.today)
   if (automatic && requestedWeek === currentWeekStart) {
     const currentWeekFilled = instructionalWeekIsFilled({
@@ -156,6 +158,7 @@ export async function createLearningForecastProposal({
           },
           evidence_summaries: plan.evidence_context,
           subject_breadth: plan.subject_breadth,
+          deferred_lessons: plan.deferred_lessons.map(({ subject, title, source_date }) => ({ subject, title, source_date })),
           curriculum_guidance: plan.curriculum_guidance,
         },
       })

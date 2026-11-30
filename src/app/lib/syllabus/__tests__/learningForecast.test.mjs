@@ -1245,3 +1245,34 @@ test('failed forecast reload and retry keep one active lineage and reuse its gen
   assert.equal(result.syllabus.forecast_items.filter(row => row.lineage_id === selected.lineage_id).length, 1)
   assert.equal(result.lesson_key, 'generated/retried-exact.json')
 })
+
+
+test('two unfinished placements of the same lesson release the next subject slot for fresh instruction', async () => {
+  const { repeatedUnfinishedLessons, filterRepeatedCarryProposals } = await import('../learningForecast.mjs')
+  const revision = { ...activeRevision(), effective_from: '2026-11-16' }
+  const key = 'generated/multi-step.json'
+  const first = { placement_kind: 'actual', actual_kind: 'incomplete', planned_date: '2026-11-02', actual_at: '2026-11-02T15:00:00Z', lesson_key: key, subject: 'math', title: 'Multi-Step Errors', requires_facilitator_carry: true, carry_source_occurrence_id: 'first', carry_source_date: '2026-11-02' }
+  const second = { ...first, planned_date: '2026-11-16', actual_at: '2026-11-16T15:00:00Z', carry_source_occurrence_id: 'second', carry_source_date: '2026-11-16' }
+  const carried = { origin: 'learning_forecast', planned_date: '2026-11-16', lesson_key: key, metadata: { learning_forecast: { carry_existing_lesson_key: key } } }
+  const stale = { ...carried, planned_date: '2026-11-30', lesson_key: null, sort_order: 0 }
+  const other = { planned_date: '2026-12-01', subject: 'science', sort_order: 0, origin: 'learning_forecast', title: 'Forces' }
+  const manual = { ...stale, origin: 'facilitator' }
+  for (const timelineItems of [[first, second], [second]]) {
+    const deferred = repeatedUnfinishedLessons({ timelineItems, forecastItems: [carried], today: '2026-11-30' })
+    assert.deepEqual(deferred.map(row => row.lesson_key), [key])
+    assert.deepEqual(filterRepeatedCarryProposals([stale, other, manual, carried], deferred), [other, manual, carried])
+    const proposed = filterRepeatedCarryProposals([stale, other], deferred)
+    const plan = buildInstructionalForecastPlan({ activeRevision: revision, timelineItems, forecastItems: [carried], proposedForecastItems: proposed, today: '2026-11-30' })
+    assert.equal(plan.carry_suggestions.length, 0)
+    assert.deepEqual(plan.unfilled_slots.map(slot => slot.subject), ['math'])
+    assert.equal(plan.deferred_lessons[0].title, 'Multi-Step Errors')
+    const built = buildLearningForecastSnapshot({ activeRevision: revision, forecastItems: [carried], existingProposalItems: proposed, plan, today: '2026-11-30', generatedItems: [{ title: 'Fraction Models', description: 'Compare visual fractions.', planning_move: 'branch', strand: 'fractions' }] })
+    assert.equal(built.snapshot.forecast_items.length, 2)
+    assert.equal(built.snapshot.forecast_items[0].title, 'Fraction Models')
+    assert.equal(built.snapshot.forecast_items[1].title, 'Forces')
+  }
+  const complete = { ...second, actual_kind: 'completed', planned_date: '2026-11-17', actual_at: '2026-11-17T15:00:00Z' }
+  assert.deepEqual(repeatedUnfinishedLessons({ timelineItems: [first, second, complete], forecastItems: [carried], today: '2026-11-30' }), [])
+  assert.deepEqual(repeatedUnfinishedLessons({ timelineItems: [first, second], today: '2026-11-30' }).map(row => row.lesson_key), [key])
+  assert.deepEqual(repeatedUnfinishedLessons({ timelineItems: [second, { ...second }], today: '2026-11-30' }), [])
+})

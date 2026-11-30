@@ -107,7 +107,50 @@ export function instructionalSlotsForWeek(weeklyPattern, weekStart) {
   return slots
 }
 
-export function unfinishedLessonCarrySuggestions({ activeRevision, timelineItems = [], openSlots = [], today } = {}) {
+// An interrupted lesson can be offered once, but a second unsuccessful encounter
+// must not consume another slot before instructional planning has a chance to adapt.
+export function repeatedUnfinishedLessons({ timelineItems = [], forecastItems = [], today } = {}) {
+  const byLesson = new Map()
+  for (const item of timelineItems) {
+    if (item?.placement_kind !== 'actual' || item?.historical_record === true || !item?.lesson_key) continue
+    if (today && clean(item.planned_date).slice(0, 10) > today) continue
+    if (!byLesson.has(item.lesson_key)) byLesson.set(item.lesson_key, [])
+    byLesson.get(item.lesson_key).push(item)
+  }
+  const deferred = []
+  for (const [key, items] of byLesson) {
+    const ordered = [...items].sort((a, b) => eventTime(b) - eventTime(a))
+    const latest = ordered[0]
+    if (latest.actual_kind !== 'incomplete') continue
+    const completedAt = ordered.find((item) => item.actual_kind === 'completed')
+    const afterCompletion = (item) => !completedAt || eventTime(item) > eventTime(completedAt)
+    const attempts = new Set(ordered.filter((item) => item.actual_kind === 'incomplete' && afterCompletion(item))
+      .map((item) => clean(item.carry_source_date || item.planned_date).slice(0, 10))
+      .filter(Boolean))
+    const alreadyCarried = forecastItems.some((item) => {
+      const prior = item?.metadata?.learning_forecast
+      const date = clean(item?.planned_date).slice(0, 10)
+      return prior?.carry_existing_lesson_key === key && date
+        && date <= clean(latest.planned_date).slice(0, 10)
+        && (!completedAt || date > clean(completedAt.planned_date).slice(0, 10))
+    })
+    if (attempts.size >= 2 || alreadyCarried) {
+      deferred.push({ lesson_key: key, title: clean(latest.title), subject: clean(latest.subject), source_date: clean(latest.planned_date).slice(0, 10) })
+    }
+  }
+  return deferred.sort((a, b) => a.lesson_key.localeCompare(b.lesson_key))
+}
+
+// Only stale, unadopted automatic carry suggestions are excluded. Never remove
+// an active lesson, explicit educator placement, lesson file, or learning record.
+export function filterRepeatedCarryProposals(proposedItems = [], repeated = []) {
+  const keys = new Set(repeated.map((item) => item.lesson_key))
+  return proposedItems.filter((item) => !(item?.origin === 'learning_forecast'
+    && !item.lesson_key && keys.has(item?.metadata?.learning_forecast?.carry_existing_lesson_key)))
+}
+
+export function unfinishedLessonCarrySuggestions({ activeRevision, timelineItems = [], forecastItems = [], openSlots = [], today } = {}) {
+  const repeated = new Set(repeatedUnfinishedLessons({ timelineItems, forecastItems, today }).map((item) => item.lesson_key))
   const effectiveFrom = clean(activeRevision?.effective_from).slice(0, 10)
   const latestActualByLesson = new Map()
   for (const item of timelineItems || []) {
@@ -118,6 +161,7 @@ export function unfinishedLessonCarrySuggestions({ activeRevision, timelineItems
   const candidates = [...latestActualByLesson.values()].filter((item) => {
     const date = clean(item?.planned_date).slice(0, 10)
     return item?.actual_kind === 'incomplete'
+      && !repeated.has(item.lesson_key)
       && item?.requires_facilitator_carry === true
       && clean(item?.carry_source_occurrence_id)
       && (!effectiveFrom || date >= effectiveFrom)
@@ -145,7 +189,7 @@ export function unfinishedLessonCarrySuggestions({ activeRevision, timelineItems
   return { suggestions, remaining_slots: remaining }
 }
 
-function inputIdentity({ activeRevision, forecastItems, proposedForecastItems, timelineItems, targetWeekStart, targetWeekEnd, learnerGrade, evidenceContext, subjectBreadth, curriculumGuidance = null, blockedDates, carrySuggestions = [] }) {
+function inputIdentity({ activeRevision, forecastItems, proposedForecastItems, timelineItems, targetWeekStart, targetWeekEnd, learnerGrade, evidenceContext, subjectBreadth, curriculumGuidance = null, blockedDates, carrySuggestions = [], deferredLessons = [] }) {
   return createHash('sha256').update(JSON.stringify({
     active_revision_id: activeRevision.id,
     target_week: [targetWeekStart, targetWeekEnd],
@@ -185,6 +229,7 @@ function inputIdentity({ activeRevision, forecastItems, proposedForecastItems, t
     evidence: evidenceContext,
     subject_breadth: subjectBreadth,
     curriculum_guidance: curriculumGuidance,
+    deferred_lessons: deferredLessons,
     carry_suggestions: carrySuggestions.map((entry) => ({
       planned_date: entry.slot.planned_date, sort_order: entry.slot.sort_order, subject: entry.slot.subject,
       lesson_key: entry.lesson_key, source_occurrence_id: entry.source_occurrence_id, source_date: entry.source_date,
@@ -219,7 +264,8 @@ export function buildInstructionalForecastPlan({ activeRevision, forecastItems =
     .filter((item) => item?.item_type !== 'slate_assignment')
     .flatMap(instructionalOccupiedSlotKeys))
   const openSlots = slots.filter((slot) => !occupied.has(`${slot.planned_date}:${slot.sort_order}`))
-  const carryPlan = unfinishedLessonCarrySuggestions({ activeRevision, timelineItems, openSlots, today })
+  const deferredLessons = repeatedUnfinishedLessons({ timelineItems, forecastItems, today })
+  const carryPlan = unfinishedLessonCarrySuggestions({ activeRevision, timelineItems, forecastItems, openSlots, today })
   const unfilledSlots = carryPlan.remaining_slots
   const requestedSubjects = unfilledSlots.map((slot) => slot.subject)
   const evidenceContext = subjectBalancedInstructionalEvidenceContext(reports, requestedSubjects, { perSubjectLimit: 8 })
@@ -234,7 +280,7 @@ export function buildInstructionalForecastPlan({ activeRevision, forecastItems =
   })
   const proposalKey = inputIdentity({
     activeRevision, forecastItems, proposedForecastItems, timelineItems, targetWeekStart, targetWeekEnd,
-    learnerGrade, evidenceContext, subjectBreadth, curriculumGuidance, blockedDates, carrySuggestions: carryPlan.suggestions,
+    learnerGrade, evidenceContext, subjectBreadth, curriculumGuidance, blockedDates, carrySuggestions: carryPlan.suggestions, deferredLessons,
   })
   return {
     proposal_key: proposalKey,
@@ -243,6 +289,7 @@ export function buildInstructionalForecastPlan({ activeRevision, forecastItems =
     slots,
     unfilled_slots: unfilledSlots,
     carry_suggestions: carryPlan.suggestions,
+    deferred_lessons: deferredLessons,
     evidence_context: evidenceContext,
     subject_breadth: subjectBreadth,
     curriculum_guidance: curriculumGuidance,

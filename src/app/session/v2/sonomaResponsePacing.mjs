@@ -12,10 +12,10 @@ export const SONOMA_RESPONSE_PACING_THRESHOLDS_SECONDS = Object.freeze([120, 240
 
 export const SONOMA_RESPONSE_PACING_REMINDERS = Object.freeze({
   standard: Object.freeze({
-    1: "I'm still here when you're ready. If you need help, I can help.",
-    2: "If you're stuck, tell me what you need help with. It's important that you let me know.",
-    3: "We need to keep an eye on how long the lesson is taking. Let's get back to work.",
-    4: "We need to get back to work. If we don't continue, I'll have to let your facilitator know.",
+    1: "Look back at the question or the last thing I asked. Start with that.",
+    2: "If you're stuck, tell me the part you understand or the part you need help with.",
+    3: "Focus on the next small part of your work. We can work through the rest together.",
+    4: "Please take the next step or tell me where you're stuck. If we can't continue, I'll ask your facilitator to check in.",
   }),
   paperWriting: Object.freeze({
     1: "Keep writing on your paper. Press Next when you're finished.",
@@ -24,9 +24,9 @@ export const SONOMA_RESPONSE_PACING_REMINDERS = Object.freeze({
     4: "Please finish your writing and press Next. Otherwise I'll need to let your facilitator know.",
   }),
   test: Object.freeze({
-    1: "I'm still here when you're ready to answer.",
+    1: "Look back at the question. Give your answer when you're ready.",
     2: "Take the time you need to think, but make sure you give your answer when you're ready.",
-    3: "We need to keep an eye on how long the lesson is taking. Let's get back to the test.",
+    3: "Return to the question you're working on. Finish your answer before moving on.",
     4: "We need to get back to the test. If we don't continue, I'll have to let your facilitator know.",
   }),
 })

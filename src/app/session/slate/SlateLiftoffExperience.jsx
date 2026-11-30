@@ -549,10 +549,10 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
       reminderLastAtRef.current = now
       reminderStageRef.current += 1
       const message = [
-        "I'm here when you're ready. Ask if you need help.",
-        "If you're stuck, tell me which part is difficult.",
-        "Let's keep an eye on our lesson time. Tell me what you're thinking.",
-        "We should get back to work. You can still ask me for help.",
+        "Look back at the full question. Start with what it asks you to do.",
+        "If you're stuck, tell me which part you understand or which part is difficult.",
+        "Work on the next part. Check the original question when you think you're finished.",
+        "Return to the question or tell me exactly where you got stuck.",
       ][reminderStageRef.current - 1]
       appendTranscript('assistant', message, { kind: 'attention_reminder', pacingStage: reminderStageRef.current })
       void speak(message, { reminder: true })

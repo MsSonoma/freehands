@@ -159,6 +159,9 @@ export function validateInstructionalForecastItems(items, slots = [], context = 
 
     const slot = slots[index] || {}
     const subject = subjectKey(slot.subject)
+    if ((context.deferred_lessons || []).some((prior) => subjectKey(prior.subject) === subject && clean(prior.title).toLocaleLowerCase() === title.toLocaleLowerCase())) {
+      throw new Error('Instructional forecast repeated the title of a deferred unfinished lesson; choose fresh territory or a different prerequisite')
+    }
     const curriculumSelection = validateCurriculumSelection({ item, slot, context, planningMove })
     const subjectBreadth = breadthForSubject(context, slot.subject)
 
@@ -255,6 +258,8 @@ export async function generateInstructionalForecastItems({ slots, context, fetch
       : 'When no curriculum contract exists for a subject, plan broad instructional coverage using subject_breadth.',
     'For every slot choose planning_move: branch, continue, return, or facilitator_goal. Then choose a broad strand, title, and concise description.',
     'Learning history is evidence, not a command to continue the newest topic. Recent successful instruction is a reason to move on, not a reason to repeat it.',
+    'deferred_lessons are repeated unfinished lessons, not evidence that the learner lacks the whole skill. Prefer fresh, eligible territory in that subject or a smaller prerequisite with materially different instruction. Do not repeat their title or recreate the same failed lesson. Preserve the unresolved requirement for a later return.',
+    'Choose a narrow observable skill inside broad requirements. Consider prerequisite readiness and coherent progression before coverage pressure; when framework links are absent, use subject knowledge to sequence skills without inventing prerequisite records. Avoid making one unresolved requirement a barrier to independent topics.',
     'Actively maintain subject breadth across weeks. Unresolved mastery may justify a short continuation, but the next lesson must change representation, application, scaffold, or unresolved facet rather than merely rewording the previous lesson.',
     'For every curriculum recovery or return, instructional_change is required and must briefly state the concrete pedagogical change from the prior lesson.',
     'No instructional territory may continue indefinitely. The server caps consecutive curriculum exposures at three.',
@@ -276,6 +281,7 @@ export async function generateInstructionalForecastItems({ slots, context, fetch
     syllabus: context.syllabus,
     curriculum_guidance: context.curriculum_guidance || null,
     subject_breadth: context.subject_breadth || null,
+    deferred_lessons: context.deferred_lessons || [],
     evidence_summaries: context.evidence_summaries,
   }
 

@@ -57,3 +57,15 @@ test('Mrs. Webb uses the shared baseline and fixed fallback copy no longer uses 
   assert.match(learning, /does not add the new idea this part needs/i)
   assert.match(learning, /Never write, dictate, complete, rewrite, or offer a model sentence/i)
 })
+
+
+test('attention-accessible teaching restores context without reducing independent mastery', () => {
+  const guided = buildLearnerLanguageGuidance()
+  assert.match(guided, /one actionable step at a time/)
+  assert.match(guided, /compare their own work with the original question/)
+  assert.match(guided, /never cue a solution, supply a missing step, or treat assisted work as independent mastery/)
+  assert.match(guided, /Do not infer unwillingness/)
+  const recovery = buildLearnerLanguageGuidance({ mode: LEARNER_LANGUAGE_MODES.RECOVERY })
+  assert.match(recovery, /Separate a possible lost instruction from a conceptual error/)
+  assert.match(recovery, /teach one smaller prerequisite with a different example/)
+})
