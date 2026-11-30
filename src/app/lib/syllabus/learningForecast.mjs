@@ -51,6 +51,14 @@ function curriculumSelectionMetadata(plan, slot, generated) {
       reasons: item.reasons,
     }))
 
+  const selectedSkillKey = clean(generated?.skill_key)
+  const selectedSkill = (candidate.skill_map?.skills || []).find((skill) => skill.key === selectedSkillKey) || null
+  const prerequisiteSkills = selectedSkill
+    ? selectedSkill.prerequisites.map((key) => (candidate.skill_map?.skills || []).find((skill) => skill.key === key)).filter(Boolean)
+    : []
+  const masteredPrerequisiteSkills = prerequisiteSkills.filter((skill) => ['demonstrated', 'retained'].includes(skill.status))
+  const inferredPrerequisiteSkills = prerequisiteSkills.filter((skill) => skill.status === 'inferred_demonstrated')
+  const masteredPrerequisites = masteredPrerequisiteSkills.map((skill) => skill.key)
   const exposureNumber = Number(generated?.exposure_number || 0)
     || Math.min(3, Number(candidate?.state?.consecutive_exposures || 0) + 1)
   const nextPolicy = candidate?.state?.mastery === 'unresolved'
@@ -78,6 +86,40 @@ function curriculumSelectionMetadata(plan, slot, generated) {
     consecutive_exposures_before: candidate.state.consecutive_exposures,
     exposure_number: exposureNumber,
     instructional_change: clean(generated?.instructional_change) || null,
+    skill_map_version: candidate.skill_map?.version || null,
+    ...(selectedSkill ? {
+      skill_key: selectedSkill.key,
+      skill_title: selectedSkill.title,
+      skill_description: selectedSkill.description,
+      skill_role: selectedSkill.role,
+      skill_target: {
+        key: selectedSkill.key,
+        title: selectedSkill.title,
+        description: selectedSkill.description,
+        role: selectedSkill.role,
+        prerequisites: [...selectedSkill.prerequisites],
+        mastered_prerequisites: masteredPrerequisites,
+        mastered_prerequisite_titles: masteredPrerequisiteSkills.map((skill) => skill.title),
+        mastered_prerequisite_evidence: masteredPrerequisiteSkills.map((skill) => ({
+          key: skill.key,
+          title: skill.title,
+          status: skill.status,
+          evidence_kind: skill.evidence_kind,
+          last_lesson_title: skill.last_lesson_title,
+          last_evidence_at: skill.last_evidence_at,
+        })),
+        inferred_prerequisites: inferredPrerequisiteSkills.map((skill) => skill.key),
+        inferred_prerequisite_titles: inferredPrerequisiteSkills.map((skill) => skill.title),
+        inferred_prerequisite_evidence: inferredPrerequisiteSkills.map((skill) => ({
+          key: skill.key,
+          title: skill.title,
+          status: skill.status,
+          evidence_kind: skill.evidence_kind,
+          last_lesson_title: skill.last_lesson_title,
+          last_evidence_at: skill.last_evidence_at,
+        })),
+      },
+    } : {}),
     coverage_pressure: subject.coverage_pressure,
     required_remaining: subject.required_remaining,
     remaining_instructional_capacity: subject.remaining_instructional_capacity,
@@ -147,6 +189,35 @@ export function filterRepeatedCarryProposals(proposedItems = [], repeated = []) 
   const keys = new Set(repeated.map((item) => item.lesson_key))
   return proposedItems.filter((item) => !(item?.origin === 'learning_forecast'
     && !item.lesson_key && keys.has(item?.metadata?.learning_forecast?.carry_existing_lesson_key)))
+}
+
+// Reopen only automatic, unmaterialized suggestions in the requested week.
+export function filterDeferredCurriculumProposals(items = [], guidance, { today, weekStart } = {}) {
+  const end = addSyllabusDays(weekStart, 6)
+  return items.filter((item) => {
+    if (item.origin !== 'learning_forecast' || item.lesson_key || item.metadata?.learning_forecast_replacement) return true
+    const date = clean(item.planned_date).slice(0, 10)
+    if (date < today || date < weekStart || date > end) return true
+    const learning = item.metadata?.learning_forecast || {}
+    const curriculum = learning.curriculum_guidance || {}
+    const subject = guidance?.subjects?.[subjectKey(item.subject)]
+    const candidate = (subject?.candidates || []).find((row) => row.requirement_key === curriculum.requirement_key)
+    const skillMap = candidate?.skill_map
+    if (skillMap) {
+      if (Number(curriculum.skill_map_version || 0) !== Number(skillMap.version || 0)) return false
+      const selectedSkill = clean(learning.skill_key || curriculum.skill_key)
+      const recommended = clean(skillMap.recommended_skill_key)
+      if (recommended) {
+        if (selectedSkill !== recommended || !(skillMap.eligible_skill_keys || []).includes(selectedSkill)) return false
+      } else if (!skillMap.required_mastery_complete || selectedSkill) return false
+    }
+    const deferred = subject?.deferred_group_keys || []
+    const group = clean(curriculum.planning_group_key)
+    if (deferred.includes(group)) {
+      return Boolean(skillMap && (skillMap.eligible_skill_keys || []).includes(clean(learning.skill_key || curriculum.skill_key)))
+    }
+    return true
+  })
 }
 
 export function unfinishedLessonCarrySuggestions({ activeRevision, timelineItems = [], forecastItems = [], openSlots = [], today } = {}) {

@@ -1,3 +1,5 @@
+import { isCurriculumSkillKey } from './syllabus/curriculumSkillGraph.mjs'
+
 export const LIFTOFF_PROTOCOL_VERSION = 'liftoff-instruction-v2'
 export const LIFTOFF_SNAPSHOT_KIND = 'slate-liftoff-v1'
 export const LIFTOFF_QUESTION_DEMAND_VERSION = 'question-demand-v1'
@@ -144,6 +146,7 @@ export function normalizeLiftoffComponentMap(raw = []) {
       id,
       name: clean(row.name, 160) || `Component ${index + 1}`,
       description: clean(row.description, 500),
+      skillKey: isCurriculumSkillKey(row.skillKey || row.skill_key) ? clean(row.skillKey || row.skill_key) : null,
       dependencies: unique(row.dependencies),
       importance: normalizeImportance(row.importance),
       essential: row.essential !== false,
@@ -402,6 +405,7 @@ export function liftoffStateForModel(state) {
       id: component.id,
       name: component.name,
       description: component.description,
+      skillKey: component.skillKey || null,
       dependencies: component.dependencies,
       importance: component.importance,
       essential: component.essential,

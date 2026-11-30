@@ -1276,3 +1276,148 @@ test('two unfinished placements of the same lesson release the next subject slot
   assert.deepEqual(repeatedUnfinishedLessons({ timelineItems: [first, second], today: '2026-11-30' }).map(row => row.lesson_key), [key])
   assert.deepEqual(repeatedUnfinishedLessons({ timelineItems: [second, { ...second }], today: '2026-11-30' }), [])
 })
+
+test('renamed stalled-group drafts reopen the current week but preserve authored and materialized plans', async () => {
+  const { filterDeferredCurriculumProposals } = await import('../learningForecast.mjs')
+  const stale = { origin: 'learning_forecast', lesson_key: null, subject: 'math', title: 'Plan, Solve, and Check', planned_date: '2026-11-30', sort_order: 0, metadata: { learning_forecast: { curriculum_guidance: { planning_group_key: 'math:operations' } } } }
+  const nextWeek = { ...stale, planned_date: '2026-12-07' }
+  const authored = { ...stale, origin: 'facilitator' }
+  const materialized = { ...stale, lesson_key: 'generated/saved.json' }
+  const replaced = { ...stale, metadata: { ...stale.metadata, learning_forecast_replacement: { facilitator_change_request: 'Keep this' } } }
+  const science = { ...stale, subject: 'science', planned_date: '2026-12-01' }
+  const guidance = { subjects: { math: { deferred_group_keys: ['math:operations'] } } }
+  const items = [stale, nextWeek, authored, materialized, replaced, science]
+  assert.deepEqual(filterDeferredCurriculumProposals(items, guidance, { today: '2026-11-30', weekStart: '2026-11-30' }), [nextWeek, authored, materialized, replaced, science])
+  assert.deepEqual(filterDeferredCurriculumProposals(items, null, { today: '2026-11-30', weekStart: '2026-11-30' }), items)
+})
+
+test('repeated unfinished curriculum groups keep only a newly eligible skill-specific forecast', async () => {
+  const { filterDeferredCurriculumProposals } = await import('../learningForecast.mjs')
+  const candidate = {
+    requirement_key: 'math:whole-number-operations',
+    skill_map: { version: 1, eligible_skill_keys: ['math.word_problem.track_remaining_steps'], recommended_skill_key: 'math.word_problem.track_remaining_steps' },
+  }
+  const guidance = {
+    subjects: {
+      math: {
+        candidates: [candidate],
+        deferred_group_keys: ['math:whole-number-operations'],
+      },
+    },
+  }
+  const base = {
+    origin: 'learning_forecast', lesson_key: null, subject: 'math',
+    planned_date: '2026-11-30', sort_order: 0,
+    metadata: { learning_forecast: { curriculum_guidance: { skill_map_version: 1, requirement_key: candidate.requirement_key, planning_group_key: 'math:whole-number-operations' } } },
+  }
+  const stale = { ...base, lineage_id: 'stale' }
+  const fresh = { ...base, lineage_id: 'fresh', metadata: { learning_forecast: { curriculum_guidance: { ...base.metadata.learning_forecast.curriculum_guidance, skill_key: 'math.word_problem.track_remaining_steps' } } } }
+  const authored = { ...base, lineage_id: 'authored', origin: 'facilitator' }
+  const materialized = { ...base, lineage_id: 'materialized', lesson_key: 'generated/saved.json' }
+  const later = { ...stale, lineage_id: 'later', planned_date: '2026-12-07' }
+  const result = filterDeferredCurriculumProposals([stale, fresh, authored, materialized, later], guidance, { today: '2026-11-30', weekStart: '2026-11-30' })
+  assert.deepEqual(result.map((item) => item.lineage_id), ['fresh', 'authored', 'materialized', 'later'])
+})
+
+test('forecast snapshot pins the server-recommended skill and preserves inferred prerequisite evidence separately', () => {
+  const revision = activeRevision()
+  const requirementKey = 'facilitator:whole-number-operations'
+  const skillKey = 'math.word_problem.sequence_operations'
+  const inferred = {
+    key: 'math.word_problem.select_operations',
+    title: 'Choose operations from a problem situation',
+    status: 'inferred_demonstrated',
+    evidence_kind: 'inferred_from_integrated_liftoff_demonstration',
+    last_lesson_title: 'Multi-Digit Operations in Real Problems',
+    last_evidence_at: '2026-10-15T00:19:51.803Z',
+  }
+  const candidate = {
+    requirement_key: requirementKey,
+    eligible: true,
+    statement: 'Solve multi-step whole-number problems.',
+    planning_group_key: 'math:whole-number-operations',
+    decision_kind: 'continue',
+    must_learn: true,
+    attention: null,
+    state: { mastery: 'unresolved', coverage: 'developing', retention: 'not_measured', consecutive_exposures: 1 },
+    reasons: [],
+    goal_reasons: [],
+    unmet_prerequisite_keys: [],
+    unlocks_requirement_keys: [],
+    skill_map: {
+      version: 1,
+      recommended_skill_key: skillKey,
+      eligible_skill_keys: [skillKey, 'math.word_problem.carry_forward_intermediate_result'],
+      skills: [
+        { key: skillKey, title: 'Put multiple operations in the correct order', description: 'Sequence the operations in a new problem.', role: 'required', prerequisites: [inferred.key], status: 'inferred_demonstrated' },
+        { key: inferred.key, title: inferred.title, description: 'Identify each operation.', role: 'required', prerequisites: [], status: inferred.status, evidence_kind: inferred.evidence_kind, last_lesson_title: inferred.last_lesson_title, last_evidence_at: inferred.last_evidence_at },
+      ],
+    },
+  }
+  const plan = {
+    proposal_key: 'skill-forecast-test',
+    target_week_start: '2026-11-30',
+    target_week_end: '2026-12-06',
+    unfilled_slots: [{ planned_date: '2026-11-30', subject: 'math', sort_order: 0 }],
+    carry_suggestions: [],
+    curriculum_guidance: {
+      contract_version_id: 'contract-1',
+      period: { id: 'period-1', label: 'Fall', ends_on: '2027-01-15' },
+      subjects: {
+        math: {
+          candidates: [candidate],
+          eligible_requirement_keys: [requirementKey],
+          coverage_pressure: { state: 'on_pace' },
+          required_remaining: 1,
+          remaining_instructional_capacity: 10,
+        },
+      },
+    },
+  }
+  const generated = {
+    title: 'Put the Operations in Order',
+    description: 'Use a new situation and a blank step organizer to identify which operation comes first and which follows.',
+    planning_move: 'continue',
+    strand: 'Multi-step problem organization',
+    planning_reason: 'Prior integrated work suggests readiness, but independent transfer of operation sequencing needs verification.',
+    instructional_change: 'Use a blank visible organizer and a new context; do not reteach multiplication or subtraction.',
+    requirement_key: requirementKey,
+    skill_key: skillKey,
+  }
+  const result = buildLearningForecastSnapshot({ activeRevision: revision, forecastItems: [], plan, generatedItems: [generated], today: '2026-11-30' })
+  const metadata = result.additions[0].metadata.learning_forecast
+  assert.equal(metadata.curriculum_guidance.skill_map_version, 1)
+  assert.equal(metadata.curriculum_guidance.skill_key, skillKey)
+  assert.deepEqual(metadata.curriculum_guidance.skill_target.mastered_prerequisites, [])
+  assert.deepEqual(metadata.curriculum_guidance.skill_target.inferred_prerequisites, [inferred.key])
+  assert.deepEqual(metadata.curriculum_guidance.skill_target.inferred_prerequisite_titles, [inferred.title])
+  assert.equal(metadata.curriculum_guidance.skill_target.inferred_prerequisite_evidence[0].evidence_kind, inferred.evidence_kind)
+})
+
+test('a versioned complete skill map preserves an integrated requirement-level verification forecast', async () => {
+  const { filterDeferredCurriculumProposals } = await import('../learningForecast.mjs')
+  const requirementKey = 'math:whole-number-operations'
+  const candidate = {
+    requirement_key: requirementKey,
+    skill_map: { version: 1, required_mastery_complete: true, eligible_skill_keys: [], recommended_skill_key: null },
+  }
+  const item = {
+    lineage_id: 'integrated-check',
+    origin: 'learning_forecast',
+    lesson_key: null,
+    subject: 'math',
+    planned_date: '2026-11-30',
+    sort_order: 0,
+    metadata: {
+      learning_forecast: {
+        curriculum_guidance: {
+          skill_map_version: 1,
+          requirement_key: requirementKey,
+          planning_group_key: 'math:whole-number-operations',
+        },
+      },
+    },
+  }
+  const guidance = { subjects: { math: { candidates: [candidate], deferred_group_keys: [] } } }
+  assert.deepEqual(filterDeferredCurriculumProposals([item], guidance, { today: '2026-11-30', weekStart: '2026-11-30' }), [item])
+})

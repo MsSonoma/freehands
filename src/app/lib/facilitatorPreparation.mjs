@@ -51,27 +51,64 @@ function sanitizeSourceReferences(value) {
 }
 
 
+import { isCurriculumSkillKey } from './syllabus/curriculumSkillGraph.mjs'
+
 function normalizeCurriculumTargets(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const primary = value.primaryRequirement
-  if (!primary || typeof primary !== 'object' || Array.isArray(primary)) return undefined
-  const key = cleanString(primary.key, 240)
-  if (!key) return undefined
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const primary = value.primaryRequirement && typeof value.primaryRequirement === 'object' ? value.primaryRequirement : null
+  const requirementSource = value.requirementContext && typeof value.requirementContext === 'object'
+    ? value.requirementContext
+    : primary
+  const key = cleanString(primary?.key, 240)
+  const contextKey = cleanString(requirementSource?.key, 240)
+  const statement = optionalString(requirementSource?.statement, 2000)
+  const subject = optionalString(requirementSource?.subject, 80)
+  const sourceKind = optionalString(requirementSource?.sourceKind, 80)
+  const frameworkItemId = optionalString(requirementSource?.frameworkItemId, 240)
+  const planningGroupKey = optionalString(requirementSource?.planningGroupKey, 240)
+  const contractVersionId = optionalString(value.contractVersionId, 240)
   const supportingRequirementKeys = Array.isArray(value.supportingRequirementKeys)
     ? [...new Set(value.supportingRequirementKeys.map((item) => cleanString(item, 240)).filter(Boolean))].slice(0, 50)
     : []
+  const skillTargets = (Array.isArray(value.skillTargets) ? value.skillTargets : [])
+    .filter((target) => isCurriculumSkillKey(target?.key))
+    .slice(0, 4)
+    .map((target) => ({
+      key: cleanString(target.key, 160),
+      title: optionalString(target.title, 240) || null,
+      description: optionalString(target.description, 600) || null,
+      role: target.role === 'support' ? 'support' : 'required',
+      prerequisites: Array.isArray(target.prerequisites) ? [...new Set(target.prerequisites.filter(isCurriculumSkillKey))].slice(0, 12) : [],
+      masteredPrerequisites: Array.isArray(target.masteredPrerequisites) ? [...new Set(target.masteredPrerequisites.filter(isCurriculumSkillKey))].slice(0, 12) : [],
+      masteredPrerequisiteTitles: Array.isArray(target.masteredPrerequisiteTitles) ? target.masteredPrerequisiteTitles.map((title) => cleanString(title, 240)).filter(Boolean).slice(0, 12) : [],
+      masteredPrerequisiteEvidence: Array.isArray(target.masteredPrerequisiteEvidence) ? target.masteredPrerequisiteEvidence.slice(0, 12).map((row) => ({
+        key: isCurriculumSkillKey(row?.key) ? cleanString(row.key, 160) : null,
+        title: optionalString(row?.title, 240) || null,
+        status: ['demonstrated', 'retained', 'inferred_demonstrated'].includes(row?.status) ? row.status : null,
+        evidenceKind: optionalString(row?.evidenceKind || row?.evidence_kind, 120) || null,
+        lessonTitle: optionalString(row?.lessonTitle || row?.last_lesson_title || row?.lesson_title, 240) || null,
+        observedAt: optionalString(row?.observedAt || row?.last_evidence_at || row?.observed_at, 80) || null,
+      })).filter((row) => row.key && row.status) : [],
+      inferredPrerequisites: Array.isArray(target.inferredPrerequisites) ? [...new Set(target.inferredPrerequisites.filter(isCurriculumSkillKey))].slice(0, 12) : [],
+      inferredPrerequisiteTitles: Array.isArray(target.inferredPrerequisiteTitles) ? target.inferredPrerequisiteTitles.map((title) => cleanString(title, 240)).filter(Boolean).slice(0, 12) : [],
+      inferredPrerequisiteEvidence: Array.isArray(target.inferredPrerequisiteEvidence) ? target.inferredPrerequisiteEvidence.slice(0, 12).map((row) => ({
+        key: isCurriculumSkillKey(row?.key) ? cleanString(row.key, 160) : null,
+        title: optionalString(row?.title, 240) || null,
+        status: row?.status === 'inferred_demonstrated' ? row.status : null,
+        evidenceKind: optionalString(row?.evidenceKind || row?.evidence_kind, 120) || null,
+        lessonTitle: optionalString(row?.lessonTitle || row?.last_lesson_title || row?.lesson_title, 240) || null,
+        observedAt: optionalString(row?.observedAt || row?.last_evidence_at || row?.observed_at, 80) || null,
+      })).filter((row) => row.key && row.status) : [],
+    }))
+  if (!key && !skillTargets.length) return null
   return {
     version: 1,
-    periodId: optionalString(value.periodId, 120) || null,
-    contractVersionId: optionalString(value.contractVersionId, 120) || null,
-    primaryRequirement: {
-      key,
-      statement: optionalString(primary.statement, 2000) || null,
-      planningGroupKey: optionalString(primary.planningGroupKey, 240) || key,
-    },
+    primaryRequirement: key ? { key, statement, subject, sourceKind, frameworkItemId, planningGroupKey } : null,
+    requirementContext: contextKey ? { key: contextKey, statement, subject, sourceKind, frameworkItemId, planningGroupKey } : null,
+    contractVersionId,
     supportingRequirementKeys,
-    decisionKind: optionalString(value.decisionKind, 80) || null,
     instructionalChange: optionalString(value.instructionalChange, 1000) || null,
+    skillTargets,
   }
 }
 

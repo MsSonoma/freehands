@@ -179,9 +179,11 @@ export function forecastPlanningMetadata(item = {}) {
   const planningMove = clean(item.planning_move)
   const strand = clean(item.strand)
   const planningReason = clean(item.planning_reason)
+  const skillKey = clean(item.skill_key)
   return {
     ...(planningMove ? { planning_move: planningMove } : {}),
     ...(strand ? { strand } : {}),
     ...(planningReason ? { planning_reason: planningReason } : {}),
+    ...(skillKey ? { skill_key: skillKey } : {}),
   }
 }

@@ -213,3 +213,73 @@ test('a mismatched generated test is saved as a reviewable draft rather than rej
     restore()
   }
 })
+
+test('forecast skill targets survive generation normalization and become an explicit lesson objective', async () => {
+  const restore = withSupabaseEnv()
+  const uploadCapture = {}
+  const prompts = []
+  const skillKey = 'math.word_problem.track_remaining_steps'
+  const objectiveId = 'curriculum-skill-math-word-problem-track-remaining-steps'
+  try {
+    const response = await generateLesson(requestFor({
+      title: 'Keep Track of the Remaining Steps',
+      subject: 'math',
+      difficulty: 'beginner',
+      grade: '5',
+      description: 'Use a visible organizer to track what remains in a multi-step problem.',
+      curriculumTargets: {
+        version: 1,
+        primaryRequirement: null,
+        requirementContext: {
+          key: 'facilitator:whole-number-operations',
+          statement: 'Build fluency with multi-digit whole-number operations and solve multi-step problems.',
+          planningGroupKey: 'math:whole-number-operations',
+        },
+        skillTargets: [{
+          key: skillKey,
+          title: 'Keep track of the remaining steps',
+          description: 'Keep the original question and remaining operations visible while working.',
+          role: 'support',
+          prerequisites: ['math.word_problem.sequence_operations'],
+          masteredPrerequisites: ['math.word_problem.sequence_operations'],
+          masteredPrerequisiteTitles: ['Put multiple operations in the correct order'],
+          inferredPrerequisites: ['math.word_problem.select_operations'],
+          inferredPrerequisiteTitles: ['Choose operations from a problem situation'],
+        }],
+      },
+    }), {
+      callModel: async (value) => {
+        prompts.push(value)
+        return {
+          title: 'Keep Track of the Remaining Steps',
+          blurb: 'Use a visible organizer to track what remains.',
+          learningObjectives: [],
+          teachingNotes: 'Model a blank organizer and transfer responsibility to the learner.',
+          test: Array.from({ length: 6 }, (_, index) => ({
+            id: 'heldout-' + (index + 1),
+            objectiveId,
+            question: `In example ${index + 1}, mark which part is complete and which part remains.`,
+            expectedAny: [`In example ${index + 1}, the first part is complete and the next part remains.`],
+          })),
+        }
+      },
+      createClientImpl: createClientMock(uploadCapture),
+    })
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.match(prompts[0], /This lesson.s exact skill target is math\.word_problem\.track_remaining_steps/)
+    assert.match(prompts[0], /Already demonstrated prerequisite skills: Put multiple operations in the correct order/)
+    assert.match(prompts[0], /Prior integrated evidence suggests readiness in these prerequisite skills but they have not been independently demonstrated/)
+    assert.match(prompts[0], /Choose operations from a problem situation/)
+    assert.equal(body.lesson.curriculumTargets.primaryRequirement, null)
+    assert.equal(body.lesson.curriculumTargets.requirementContext.key, 'facilitator:whole-number-operations')
+    assert.equal(body.lesson.curriculumTargets.skillTargets[0].key, skillKey)
+    assert.ok(body.lesson.learningObjectives.some((objective) => objective.skillKey === skillKey))
+    assert.ok(body.lesson.learningObjectives.every((objective) => !objective.conceptId), 'support skill objectives must not receive broad standard concept credit')
+    assert.ok(body.lesson.test.every((item) => !item.conceptId), 'support-skill assessment must not be credited as broad standard mastery')
+    assert.ok(body.lesson.test.every((item) => item.objectiveId === objectiveId))
+    assert.deepEqual(JSON.parse(uploadCapture.body), body.lesson)
+  } finally {
+    restore()
+  }
+})

@@ -159,3 +159,102 @@ test('forecast validation rejects identical title for a deferred unfinished less
   const accepted = validateInstructionalForecastItems([{ ...proposed, title: 'Visual Fraction Equivalence', description: 'Use strips to compare equal portions.', strand: 'fractions' }], slots, context)
   assert.equal(accepted[0].title, 'Visual Fraction Equivalence')
 })
+
+test('forecast selection must target an unmastered skill from the server-owned skill map', () => {
+  const context = {
+    curriculum_guidance: {
+      subjects: {
+        math: {
+          eligible_requirement_keys: ['math:whole-number-operations'],
+          candidates: [{
+            requirement_key: 'math:whole-number-operations',
+            statement: 'Build fluency with multi-digit whole-number operations and solve multi-step problems.',
+            planning_group_key: 'math:whole-number-operations',
+            eligible: true,
+            decision_kind: 'recovery',
+            state: { mastery: 'unresolved', consecutive_exposures: 0, recent_lessons: [] },
+            skill_map: {
+              version: 1,
+              eligible_skill_keys: ['math.word_problem.track_remaining_steps', 'math.word_problem.carry_forward_intermediate_result'],
+              recommended_skill_key: 'math.word_problem.track_remaining_steps',
+              demonstrated_skill_keys: ['math.whole_number.add_multi_digit', 'math.word_problem.integrate_two_step'],
+              skills: [
+                { key: 'math.word_problem.track_remaining_steps', title: 'Keep track of the remaining steps', description: 'Keep completed and remaining operations visible.', role: 'support', prerequisites: ['math.word_problem.sequence_operations'], status: 'not_measured' },
+              ],
+            },
+          }],
+          coverage_pressure: { state: 'on_pace' },
+          required_remaining: 1,
+          remaining_instructional_capacity: 10,
+        },
+      },
+      period: { id: 'period-1', label: 'Fall', starts_on: '2026-09-01', ends_on: '2027-01-15' },
+      contract_version_id: 'contract-1',
+    },
+  }
+  const slot = { planned_date: '2026-11-30', subject: 'Math', sort_order: 0 }
+  const base = {
+    title: 'Keep Track of the Remaining Steps',
+    description: 'Use a visible organizer to identify what has been completed and what remains in a two-step problem.',
+    planning_move: 'continue',
+    planning_reason: 'The arithmetic and operation sequence have prior independent evidence; the organizational support skill remains unmeasured.',
+    strand: 'Multi-step problem organization',
+    instructional_change: 'Teach a persistent visual step tracker rather than repeating multi-digit calculation practice.',
+    requirement_key: 'math:whole-number-operations',
+  }
+  const valid = validateInstructionalForecastItems([{ ...base, skill_key: 'math.word_problem.track_remaining_steps' }], [slot], context)
+  assert.equal(valid[0].skill_key, 'math.word_problem.track_remaining_steps')
+  assert.throws(
+    () => validateInstructionalForecastItems([{ ...base, skill_key: 'math.word_problem.carry_forward_intermediate_result' }], [slot], context),
+    /server-recommended next skill/,
+  )
+  assert.throws(
+    () => validateInstructionalForecastItems([{ ...base, skill_key: 'model.invented.skill' }], [slot], { curriculum_guidance: { subjects: {} } }),
+    /without a server-authorized skill map/,
+  )
+})
+
+test('a complete skill map allows an integrated requirement check without inventing another skill target', () => {
+  const context = {
+    curriculum_guidance: {
+      subjects: {
+        math: {
+          eligible_requirement_keys: ['math:whole-number-operations'],
+          candidates: [{
+            requirement_key: 'math:whole-number-operations',
+            statement: 'Build fluency with multi-digit whole-number operations and solve multi-step problems.',
+            planning_group_key: 'math:whole-number-operations',
+            eligible: true,
+            decision_kind: 'recovery',
+            state: { mastery: 'unresolved', consecutive_exposures: 0, recent_lessons: [] },
+            skill_map: {
+              version: 1,
+              required_mastery_complete: true,
+              eligible_skill_keys: [],
+              recommended_skill_key: null,
+              skills: [],
+            },
+          }],
+          coverage_pressure: { state: 'on_pace' },
+          required_remaining: 1,
+          remaining_instructional_capacity: 10,
+        },
+      },
+      period: { id: 'period-1', label: 'Fall', starts_on: '2026-09-01', ends_on: '2027-01-15' },
+      contract_version_id: 'contract-1',
+    },
+  }
+  const slot = { planned_date: '2026-11-30', subject: 'Math', sort_order: 0 }
+  const item = {
+    title: 'Apply Multi-Step Reasoning in a New Situation',
+    description: 'Solve a new multi-step problem independently, explaining the role of each operation.',
+    planning_move: 'continue',
+    planning_reason: 'The mapped component skills have prior independent evidence; an integrated requirement-level application remains to be verified.',
+    strand: 'Multi-step problem solving',
+    instructional_change: 'Use a novel context and no preselected operations.',
+    requirement_key: 'math:whole-number-operations',
+    skill_key: null,
+  }
+  const result = validateInstructionalForecastItems([item], [slot], context)
+  assert.equal(result[0].skill_key, null)
+})

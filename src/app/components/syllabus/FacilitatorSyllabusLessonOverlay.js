@@ -366,6 +366,7 @@ export default function FacilitatorSyllabusLessonOverlay({
   const isSlateAssignment = itemType === 'slate_assignment'
   const isConcept = isLesson && !item.lesson_key
   const isForecastGhost = isConcept && selection.suggested === true && item.origin === 'learning_forecast'
+  const curriculumSkillTarget = item?.metadata?.learning_forecast?.curriculum_guidance?.skill_target || null
   const generation = lessonGenerationPresentation(item, { busy: generationBusy, recoveryRequired: selection.recoveryRequired })
   const carryLessonKey = forecastCarryLessonKey(item)
   const readiness = String(item.readiness_state || '').replaceAll('_', ' ')
@@ -980,6 +981,28 @@ export default function FacilitatorSyllabusLessonOverlay({
             </div>
           </section> : <>
           {item.description && <p className={styles.description}>{item.description}</p>}
+          {curriculumSkillTarget?.key && <section className={styles.detailSection}>
+            <h3>Instructional skill focus</h3>
+            <p><strong>{curriculumSkillTarget.title || curriculumSkillTarget.key}</strong></p>
+            {curriculumSkillTarget.description && <p>{curriculumSkillTarget.description}</p>}
+            {curriculumSkillTarget.role === 'support' && <p>This is a supporting learning skill. It improves access to the required curriculum but does not, by itself, count as mastery of the state requirement.</p>}
+            {(curriculumSkillTarget.mastered_prerequisite_titles || []).length > 0 && <>
+              <p><strong>Prerequisite skills already demonstrated</strong></p>
+              <ul>{curriculumSkillTarget.mastered_prerequisite_titles.map((title) => <li key={title}>{title}</li>)}</ul>
+            </>}
+            {(curriculumSkillTarget.mastered_prerequisite_evidence || []).length > 0 && <details>
+              <summary>Evidence sources</summary>
+              <ul>{curriculumSkillTarget.mastered_prerequisite_evidence.map((entry) => <li key={entry.key}><strong>{entry.title || entry.key}:</strong> {entry.status?.replaceAll('_', ' ')}{entry.lesson_title ? <span> - {entry.lesson_title}</span> : null}</li>)}</ul>
+            </details>}
+            {(curriculumSkillTarget.inferred_prerequisite_titles || []).length > 0 && <>
+              <p><strong>Earlier integrated evidence - independent transfer still to verify</strong></p>
+              <ul>{curriculumSkillTarget.inferred_prerequisite_titles.map((title) => <li key={title}>{title}</li>)}</ul>
+              {(curriculumSkillTarget.inferred_prerequisite_evidence || []).length > 0 && <details>
+                <summary>Earlier evidence sources</summary>
+                <ul>{curriculumSkillTarget.inferred_prerequisite_evidence.map((entry) => <li key={entry.key}><strong>{entry.title || entry.key}:</strong> prior integrated evidence{entry.last_lesson_title ? <span> - {entry.last_lesson_title}</span> : null}</li>)}</ul>
+              </details>}
+            </>}
+          </section>}
           {message && <div className={styles.statusMessage} role="status">{message}</div>}
           {coreError && <div className={styles.errorMessage} role="alert"><p>{syllabusRecoveryGuidance(coreError)}</p><button type="button" onClick={() => void onChanged?.()}>Refresh lesson</button>{isConcept && canChangeIntent && typeof onCreateOwnLesson === "function" && <button type="button" onClick={() => beginConceptEdit("forecast-own")}>Create your own lesson</button>}{restartNeedsReview && <button type="button" onClick={() => { onClose?.(); if (typeof onOpenLesson === "function") onOpenLesson(item, selection); else router.push(buildLessonGeneratorReviewHref({ learnerId, lessonKey: item.lesson_key, source: workflowSource, plannedDate: dateOnly(item.planned_date), occurrenceId, expectedActiveRevisionId: activeRevisionId })) }}>Review and approve lesson</button>}</div>}
           <dl className={styles.meta}>

@@ -5,23 +5,41 @@ import { adoptLearningForecastLineage, bindMaterializedForecast, carryForwardLea
 import { SyllabusError } from './schema.mjs'
 
 function clean(value) { return String(value || '').trim() }
-function curriculumTargetsFromForecastItem(item) {
+export function curriculumTargetsFromForecastItem(item) {
   const guidance = item?.metadata?.learning_forecast?.curriculum_guidance
   if (!guidance?.requirement_key) return null
+  const skillTarget = guidance.skill_target?.key ? {
+    key: guidance.skill_target.key,
+    title: guidance.skill_target.title || null,
+    description: guidance.skill_target.description || null,
+    role: guidance.skill_target.role || 'required',
+    prerequisites: Array.isArray(guidance.skill_target.prerequisites) ? guidance.skill_target.prerequisites : [],
+    masteredPrerequisites: Array.isArray(guidance.skill_target.mastered_prerequisites) ? guidance.skill_target.mastered_prerequisites : [],
+    masteredPrerequisiteTitles: Array.isArray(guidance.skill_target.mastered_prerequisite_titles) ? guidance.skill_target.mastered_prerequisite_titles : [],
+    masteredPrerequisiteEvidence: Array.isArray(guidance.skill_target.mastered_prerequisite_evidence) ? guidance.skill_target.mastered_prerequisite_evidence : [],
+    inferredPrerequisites: Array.isArray(guidance.skill_target.inferred_prerequisites) ? guidance.skill_target.inferred_prerequisites : [],
+    inferredPrerequisiteTitles: Array.isArray(guidance.skill_target.inferred_prerequisite_titles) ? guidance.skill_target.inferred_prerequisite_titles : [],
+    inferredPrerequisiteEvidence: Array.isArray(guidance.skill_target.inferred_prerequisite_evidence) ? guidance.skill_target.inferred_prerequisite_evidence : [],
+  } : null
+  const requirementContext = {
+    key: guidance.requirement_key,
+    statement: guidance.requirement_statement || null,
+    subject: item.subject || null,
+    sourceKind: 'curriculum_contract',
+    frameworkItemId: guidance.framework_item_id || null,
+    planningGroupKey: guidance.planning_group_key || null,
+  }
+  const supportOnly = skillTarget?.role === 'support'
   return {
     version: 1,
     periodId: guidance.period_id || null,
     contractVersionId: guidance.contract_version_id || null,
-    primaryRequirement: {
-      key: guidance.requirement_key,
-      statement: guidance.requirement_statement || null,
-      planningGroupKey: guidance.planning_group_key || null,
-    },
-    supportingRequirementKeys: Array.isArray(guidance.supporting_requirement_keys)
-      ? guidance.supporting_requirement_keys
-      : [],
+    primaryRequirement: supportOnly ? null : requirementContext,
+    requirementContext,
+    supportingRequirementKeys: supportOnly ? [] : (Array.isArray(guidance.supporting_requirement_keys) ? guidance.supporting_requirement_keys : []),
     decisionKind: guidance.decision_kind || null,
     instructionalChange: guidance.instructional_change || null,
+    skillTargets: skillTarget ? [skillTarget] : [],
   }
 }
 async function clearMaterializedLessonInferenceSuppression({

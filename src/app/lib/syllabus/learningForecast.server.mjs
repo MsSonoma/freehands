@@ -2,7 +2,7 @@ import { resolveCalendarContext } from '../calendarDate.mjs'
 import { loadRecentMasteryReports } from './masteryReports.server.mjs'
 import { composeSyllabusLessonTimeline } from './lessonTimeline.mjs'
 import { loadSyllabusTimelineInputs } from './lessonTimelineInputs.server.mjs'
-import { buildInstructionalForecastPlan, buildLearningForecastSnapshot, instructionalWeekIsFilled, repeatedUnfinishedLessons, filterRepeatedCarryProposals } from './learningForecast.mjs'
+import { buildInstructionalForecastPlan, buildLearningForecastSnapshot, instructionalWeekIsFilled, repeatedUnfinishedLessons, filterRepeatedCarryProposals, filterDeferredCurriculumProposals, instructionalSlotsForWeek } from './learningForecast.mjs'
 import { instructionalForecastMode } from './forecastWindow.mjs'
 import { addSyllabusDays, startOfSyllabusWeek } from './timeline.mjs'
 import { SyllabusError, validateSnapshot } from './schema.mjs'
@@ -55,7 +55,39 @@ export async function createLearningForecastProposal({
   const existing = await repository.findLatestLearningForecastProposal(syllabus.id, activeRevision.id)
   const rawProposalItems = existing ? await repository.listForecastItems(existing.id) : []
   const repeated = repeatedUnfinishedLessons({ timelineItems, forecastItems: inputs.forecastItems, today: calendar.today })
-  const existingProposalItems = filterRepeatedCarryProposals(rawProposalItems, repeated)
+  let existingProposalItems = filterRepeatedCarryProposals(rawProposalItems, repeated)
+  const authorizedReports = reports || await loadReports({ repository, facilitatorId, learnerId, resolveLesson })
+  // Inspect the already-filled week before deciding that there is no work to do.
+  // A renamed draft for the stalled group is not a valid rotation.
+  if (existingProposalItems.length) {
+    const currentWeek = startOfSyllabusWeek(calendar.today)
+    const weeks = [...new Set([requestedWeek, ...(automatic ? [currentWeek] : [])])]
+    for (const week of weeks) {
+      const end = addSyllabusDays(week, 6)
+      const proposedSubjects = new Set(existingProposalItems
+        .filter((item) => item.planned_date >= week && item.planned_date <= end)
+        .map((item) => String(item.subject).trim().toLowerCase()))
+      const candidateSlots = instructionalSlotsForWeek(activeRevision.weekly_pattern, week)
+        .filter((slot) => slot.planned_date >= calendar.today && proposedSubjects.has(String(slot.subject).trim().toLowerCase()))
+      if (!candidateSlots.length) continue
+      const guidance = await loadActiveCurriculumPlanningContext({
+        repository, facilitatorId, learnerId, activeRevision, learnerGrade: learner.grade || null,
+        reports: authorizedReports, timelineItems, proposedForecastItems: existingProposalItems,
+        noSchoolDates: inputs.noSchoolDates || [], requestedSubjects: candidateSlots.map((slot) => slot.subject),
+        requestedSlots: candidateSlots, deferredLessons: repeated, today: calendar.today, targetWeekStart: week,
+      })
+      const filtered = filterDeferredCurriculumProposals(existingProposalItems, guidance, { today: calendar.today, weekStart: week })
+      // Preserve work already associated with a materialization receipt.
+      if (typeof repository.findForecastMaterialization === 'function') {
+        const retained = new Set(filtered.map((item) => item.lineage_id))
+        const removed = existingProposalItems.filter((item) => !retained.has(item.lineage_id))
+        for (const item of removed) {
+          if (await repository.findForecastMaterialization(syllabus.id, item.lineage_id)) retained.add(item.lineage_id)
+        }
+        existingProposalItems = existingProposalItems.filter((item) => retained.has(item.lineage_id))
+      } else existingProposalItems = filtered
+    }
+  }
   const currentWeekStart = startOfSyllabusWeek(calendar.today)
   if (automatic && requestedWeek === currentWeekStart) {
     const currentWeekFilled = instructionalWeekIsFilled({
@@ -84,7 +116,6 @@ export async function createLearningForecastProposal({
       return { kind: 'no_action', active_revision_id: activeRevision.id, target_week_start: requestedWeek, reason: 'prior_week_open', message: 'The prior week still has open lesson slots.' }
     }
   }
-  const authorizedReports = reports || await loadReports({ repository, facilitatorId, learnerId, resolveLesson })
   let plan = buildInstructionalForecastPlan({
     activeRevision,
     forecastItems: inputs.forecastItems,
@@ -108,6 +139,7 @@ export async function createLearningForecastProposal({
     noSchoolDates: inputs.noSchoolDates || [],
     requestedSubjects: plan.unfilled_slots.map((slot) => slot.subject),
     requestedSlots: plan.unfilled_slots,
+    deferredLessons: repeated,
     today: calendar.today,
     targetWeekStart: plan.target_week_start,
   })

@@ -5,6 +5,7 @@ import {
   mergeFrameworkAndStarterRecommendations,
 } from './curriculumStarterPacks.mjs'
 import { addSyllabusDays } from './timeline.mjs'
+import { buildCurriculumSkillProgress, projectLiftoffSkillEvidence } from './curriculumSkillGraph.mjs'
 
 function clean(value) { return String(value ?? '').trim() }
 function subjectKey(value) { return clean(value).toLocaleLowerCase() }
@@ -176,9 +177,11 @@ export function projectCurriculumState({
   timelineItems = [],
   proposedForecastItems = [],
   lessonTargets = [],
+  liftoffRecords = [],
   cutoffDate = '',
 } = {}) {
   const requirementsByKey = new Map(requirements.map((item) => [item.requirement_key, item]))
+  const skillEvidenceByRequirement = projectLiftoffSkillEvidence({ records: liftoffRecords, lessonTargets, requirements })
   const states = new Map(requirements.map((requirement) => [requirement.requirement_key, initialState(requirement)]))
   const lessonTargetsByLesson = new Map()
   for (const target of lessonTargets || []) {
@@ -257,6 +260,7 @@ export function projectCurriculumState({
       recent_subject_group: subjectRecent?.group || null,
       recent_subject_group_count: subjectRecent?.count || 0,
       recent_group_lessons: recentLessons.get(requirement.planning_group_key) || [],
+      skill_map: buildCurriculumSkillProgress({ planningGroupKey: requirement.planning_group_key, requirementKey: requirement.requirement_key, evidenceByRequirement: skillEvidenceByRequirement }),
     }
   }
 
@@ -284,9 +288,10 @@ export async function refreshCurriculumGuidanceBundleState({
   }
 
   const lessonKeys = [...new Set((timelineItems || []).map((item) => clean(item?.lesson_key)).filter(Boolean))]
-  const lessonTargets = typeof repository.listLessonCurriculumTargets === 'function'
-    ? await repository.listLessonCurriculumTargets(facilitatorId, learnerId, lessonKeys)
-    : []
+  const [lessonTargets, liftoffRecords] = await Promise.all([
+    typeof repository.listLessonCurriculumTargets === 'function' ? repository.listLessonCurriculumTargets(facilitatorId, learnerId, lessonKeys) : [],
+    typeof repository.listAllSlateLiftoffRecords === 'function' ? repository.listAllSlateLiftoffRecords(facilitatorId, learnerId) : [],
+  ])
   const state = projectCurriculumState({
     facilitatorId,
     learnerId,
@@ -296,6 +301,7 @@ export async function refreshCurriculumGuidanceBundleState({
     timelineItems,
     proposedForecastItems,
     lessonTargets,
+    liftoffRecords,
   })
   if (typeof repository.upsertLearnerCurriculumState === 'function') {
     await repository.upsertLearnerCurriculumState(state)
@@ -382,6 +388,7 @@ export function buildCurriculumCandidateContext({
   goals = [],
   states = [],
   associations = [],
+  deferredGroupsBySubject = {},
   requestedSubjects = [],
   today,
   targetWeekStart,
@@ -411,6 +418,7 @@ export function buildCurriculumCandidateContext({
 
     for (const requirement of subjectRequirements) {
       const state = stateByKey.get(requirement.requirement_key) || initialState(requirement)
+      const skillMap = state.projection?.skill_map || null
       const prereqs = prerequisitesOf.get(requirement.requirement_key) || []
       const unmetPrerequisites = prereqs
         .map((entry) => entry.requirement)
@@ -468,7 +476,6 @@ export function buildCurriculumCandidateContext({
         blockedReason = 'consecutive_exposure_cap'
         reasons.push('three consecutive lessons in this instructional territory require a branch before returning')
       }
-
       const decisionKind = state.mastery_state === 'unresolved'
         ? (state.consecutive_exposures > 0 ? 'recovery' : 'return')
         : requirement.must_learn !== false
@@ -486,6 +493,7 @@ export function buildCurriculumCandidateContext({
         must_learn: requirement.must_learn !== false,
         attention: requirement.attention,
         target_date: requirement.target_date,
+        skill_map: skillMap,
         state: {
           coverage: state.coverage_state,
           mastery: state.mastery_state,
@@ -494,6 +502,7 @@ export function buildCurriculumCandidateContext({
           last_instruction_at: state.last_instruction_at,
           last_evidence_at: state.last_evidence_at,
           recent_lessons: state.projection?.recent_group_lessons || [],
+          skill_map: skillMap,
         },
         eligible,
         blocked_reason: blockedReason,
@@ -506,6 +515,23 @@ export function buildCurriculumCandidateContext({
       })
     }
 
+    // An actual repeated interruption is a reason to rotate to another eligible
+    // instructional group, not to erase the requirement or declare it mastered.
+    const deferredGroups = new Set(deferredGroupsBySubject[requestedSubject] || [])
+    const hasIndependentAlternative = candidates.some((candidate) =>
+      candidate.eligible && !deferredGroups.has(candidate.planning_group_key))
+    if (hasIndependentAlternative) {
+      for (const candidate of candidates) {
+        if (!candidate.eligible || !deferredGroups.has(candidate.planning_group_key)) continue
+        if (candidate.skill_map?.eligible_skill_keys?.length) {
+          candidate.reasons.push('The repeated lesson is deferred, but a different unmastered skill within this curriculum group remains eligible.')
+          continue
+        }
+        candidate.eligible = false
+        candidate.blocked_reason = 'repeated_unfinished_branch'
+        candidate.reasons.push('Repeated unfinished instruction requires a different eligible learning territory before returning.')
+      }
+    }
     candidates.sort((a, b) => Number(b.eligible) - Number(a.eligible)
       || b.score - a.score
       || Number(b.must_learn) - Number(a.must_learn)
@@ -518,7 +544,8 @@ export function buildCurriculumCandidateContext({
       coverage_pressure: pressure,
       candidates: candidates.slice(0, 16),
       eligible_requirement_keys: candidates.filter((candidate) => candidate.eligible).map((candidate) => candidate.requirement_key),
-      forced_branch_groups: [...new Set(candidates.filter((candidate) => candidate.blocked_reason === 'consecutive_exposure_cap').map((candidate) => candidate.planning_group_key))],
+      forced_branch_groups: [...new Set(candidates.filter((candidate) => ['consecutive_exposure_cap', 'repeated_unfinished_branch'].includes(candidate.blocked_reason)).map((candidate) => candidate.planning_group_key))],
+      deferred_group_keys: [...new Set(candidates.filter((candidate) => candidate.blocked_reason === 'repeated_unfinished_branch').map((candidate) => candidate.planning_group_key))],
     }
   }
 
@@ -555,6 +582,7 @@ export async function loadActiveCurriculumPlanningContext({
   noSchoolDates = [],
   requestedSubjects = [],
   requestedSlots = [],
+  deferredLessons = [],
   today,
   targetWeekStart,
 } = {}) {
@@ -644,9 +672,10 @@ export async function loadActiveCurriculumPlanningContext({
   if (!requirements.length) return null
 
   const lessonKeys = [...new Set((timelineItems || []).map((item) => clean(item?.lesson_key)).filter(Boolean))]
-  const lessonTargets = typeof repository.listLessonCurriculumTargets === 'function'
-    ? await repository.listLessonCurriculumTargets(facilitatorId, learnerId, lessonKeys)
-    : []
+  const [lessonTargets, liftoffRecords] = await Promise.all([
+    typeof repository.listLessonCurriculumTargets === 'function' ? repository.listLessonCurriculumTargets(facilitatorId, learnerId, lessonKeys) : [],
+    typeof repository.listAllSlateLiftoffRecords === 'function' ? repository.listAllSlateLiftoffRecords(facilitatorId, learnerId) : [],
+  ])
 
   const states = projectCurriculumState({
     facilitatorId,
@@ -657,6 +686,7 @@ export async function loadActiveCurriculumPlanningContext({
     timelineItems,
     proposedForecastItems,
     lessonTargets,
+    liftoffRecords,
     cutoffDate: targetWeekStart,
   })
   if (typeof repository.upsertLearnerCurriculumState === 'function') {
@@ -668,10 +698,35 @@ export async function loadActiveCurriculumPlanningContext({
     ? await repository.listCurriculumFrameworkAssociations(frameworkIds)
     : []
 
+  const requirementsByKey = new Map(requirements.map((item) => [item.requirement_key, item]))
+  const lessonTargetsByLesson = new Map()
+  for (const target of lessonTargets) {
+    const key = clean(target.lesson_key)
+    if (!lessonTargetsByLesson.has(key)) lessonTargetsByLesson.set(key, [])
+    lessonTargetsByLesson.get(key).push(target)
+  }
+  const deferredGroupsBySubject = {}
+  for (const deferred of deferredLessons) {
+    const subject = subjectKey(deferred.subject)
+    const actual = timelineItems.find((item) => actualTimelineItem(item)
+      && item.lesson_key === deferred.lesson_key && dateOnly(item.planned_date) === deferred.source_date)
+    const group = groupForTimelineItem(actual || deferred, requirementsByKey, lessonTargetsByLesson)
+    if (!subject || !group) continue
+    // Only actual instruction in another linked group releases this temporary
+    // branch requirement. A forecast or a renamed lesson does not.
+    const hasBranched = timelineItems.some((item) => {
+      if (!actualTimelineItem(item) || subjectKey(item.subject) !== subject
+        || dateOnly(item.planned_date) <= deferred.source_date || dateOnly(item.planned_date) > today) return false
+      const nextGroup = groupForTimelineItem(item, requirementsByKey, lessonTargetsByLesson)
+      return nextGroup && nextGroup !== group
+    })
+    if (!hasBranched) (deferredGroupsBySubject[subject] ||= []).push(group)
+  }
   return buildCurriculumCandidateContext({
     activeRevision,
     period,
     contractVersion,
+    deferredGroupsBySubject,
     requirements,
     goals,
     states,

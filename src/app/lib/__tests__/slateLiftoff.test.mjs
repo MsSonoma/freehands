@@ -8,6 +8,7 @@ import {
   createLiftoffState,
   isLiftoffProblemFresh,
   liftoffReleaseReady,
+  liftoffStateForModel,
   normalizeLiftoffComponentMap,
 } from '../slateLiftoff.mjs'
 import { SLATE_RUN_PURPOSES, slateRunPurpose } from '../slateLearningModel.mjs'
@@ -390,4 +391,15 @@ test('Liftoff snapshot feature state preserves optional activity-keyed working n
   const oldFeature = buildLiftoffSnapshotFeatureState()
   assert.equal(Object.hasOwn(oldFeature, 'mathWorkingNotes'), false)
   assert.equal(Object.hasOwn(oldFeature, 'assessmentMathWorkingNotes'), false)
+})
+
+test('Liftoff preserves only authorized canonical curriculum skill identities across lessons', () => {
+  const components = normalizeLiftoffComponentMap([
+    { id: 'target', name: 'Keep track of remaining steps', skillKey: 'math.word_problem.track_remaining_steps' },
+    { id: 'invented', name: 'Invented skill', skillKey: 'model.invented.skill' },
+  ])
+  assert.equal(components[0].skillKey, 'math.word_problem.track_remaining_steps')
+  assert.equal(components[1].skillKey, null)
+  const state = createLiftoffState([{ id: 'target', name: 'Keep track of remaining steps', skillKey: 'math.word_problem.track_remaining_steps' }])
+  assert.equal(liftoffStateForModel(state).components[0].skillKey, 'math.word_problem.track_remaining_steps')
 })

@@ -466,6 +466,10 @@ test('materialization generation requests preserve curriculum target identity', 
     },
     supportingRequirementKeys: [],
     decisionKind: 'new_required',
+    skillTargets: [
+      { key: 'math.word_problem.track_remaining_steps', title: 'Keep track of the remaining steps', description: 'Keep completed and remaining operations visible.', role: 'support', prerequisites: ['math.word_problem.sequence_operations'], masteredPrerequisites: ['math.word_problem.sequence_operations'] },
+      { key: 'model.invented.skill', title: 'Invented skill' },
+    ],
   }
   const normalized = normalizeGenerationRequest({
     mode: 'structured',
@@ -482,6 +486,8 @@ test('materialization generation requests preserve curriculum target identity', 
   assert.equal(normalized.ok, true)
   assert.equal(normalized.request.curriculumTargets.primaryRequirement.key, 'math:division')
   assert.equal(normalized.request.curriculumTargets.contractVersionId, CONTRACT.id)
+  assert.deepEqual(normalized.request.curriculumTargets.skillTargets.map((skill) => skill.key), ['math.word_problem.track_remaining_steps'])
+  assert.deepEqual(normalized.request.curriculumTargets.skillTargets[0].masteredPrerequisites, ['math.word_problem.sequence_operations'])
   assert.equal(
     deriveConceptId({ conceptId: normalized.request.curriculumTargets.primaryRequirement.key }),
     'concept:item-identity-v1:math:division',
@@ -993,4 +999,177 @@ test('a subject with no remaining contract requirement may branch without invent
 
   assert.equal(result[0].requirement_key, null)
   assert.equal(result[0].planning_group_key, null)
+})
+
+test('a repeated unfinished curriculum group is temporarily ineligible when another group is available', () => {
+  const blocked = requirement({ key: 'math:operations', group: 'math:operations' })
+  const fresh = requirement({ key: 'math:fractions', group: 'math:fractions', statement: 'Compare fractions with visual models.' })
+  const context = buildCurriculumCandidateContext({
+    activeRevision: activeRevision(), period: PERIOD, contractVersion: CONTRACT,
+    requirements: [blocked, fresh], requestedSubjects: ['Math'],
+    deferredGroupsBySubject: { math: ['math:operations'] }, today: '2026-11-30', targetWeekStart: '2026-11-30',
+  })
+  assert.deepEqual(context.subjects.math.eligible_requirement_keys, ['math:fractions'])
+  assert.deepEqual(context.subjects.math.deferred_group_keys, ['math:operations'])
+  assert.equal(context.subjects.math.required_remaining, 2)
+  const stalled = context.subjects.math.candidates.find(item => item.requirement_key === 'math:operations')
+  assert.equal(stalled.blocked_reason, 'repeated_unfinished_branch')
+  assert.throws(() => validateInstructionalForecastItems([{ title: 'Renamed operations lesson', description: 'Solve multi-step operations.', planning_move: 'branch', strand: 'operations', requirement_key: 'math:operations' }], [{ subject: 'Math' }], { curriculum_guidance: context }), /server-authorized candidate set/)
+  const withoutAlternative = buildCurriculumCandidateContext({
+    activeRevision: activeRevision(), period: PERIOD, contractVersion: CONTRACT,
+    requirements: [blocked], requestedSubjects: ['Math'],
+    deferredGroupsBySubject: { math: ['math:operations'] }, today: '2026-11-30', targetWeekStart: '2026-11-30',
+  })
+  assert.deepEqual(withoutAlternative.subjects.math.eligible_requirement_keys, ['math:operations'])
+})
+
+test('curriculum projection carries prior Liftoff skill mastery across lessons without treating an interruption as lost mastery', () => {
+  const whole = requirement({ key: 'math:whole-number-operations', group: 'math:whole-number-operations', statement: 'Build fluency with multi-digit whole-number operations and solve multi-step problems.' })
+  const target = { lesson_key: 'generated/prior-math.json', requirement_key: whole.requirement_key, planning_group_key: whole.planning_group_key }
+  const liftoff = {
+    lesson_key: target.lesson_key,
+    lesson_title: 'Multi-Digit Operations in Real Problems',
+    completed_at: '2026-10-15T00:00:00.000Z',
+    procedure_released: true,
+    integration_confirmed: true,
+    variation_confirmed: true,
+    component_state: [
+      { id: 'align', name: 'Align place values vertically', evidenceState: 'independent', lastEvidence: { independent: true, varied: true, integrated: true }, verification: { active: false } },
+      { id: 'add', name: 'Add aligned two-digit and three-digit whole numbers', evidenceState: 'independent', lastEvidence: { independent: true, varied: true, integrated: true }, verification: { active: false } },
+      { id: 'subtract', name: 'Subtract aligned two-digit and three-digit whole numbers', evidenceState: 'independent', lastEvidence: { independent: true, varied: true, integrated: true }, verification: { active: false } },
+      { id: 'two-step', name: 'Solve a scaffolded two-step real-world problem', evidenceState: 'independent', lastEvidence: { independent: true, varied: true, integrated: true }, verification: { active: false } },
+      { id: 'check', name: 'Explain and check an operation strategy', evidenceState: 'independent', lastEvidence: { independent: true, varied: true, integrated: true }, verification: { active: false } },
+      { id: 'regroup', name: 'Regroup while preserving value', evidenceState: 'independent', lastEvidence: { independent: true, varied: true, integrated: true }, verification: { active: false } },
+    ],
+  }
+  const reportLessonTarget = { lesson_key: 'generated/error-analysis.json', requirement_key: whole.requirement_key, planning_group_key: whole.planning_group_key }
+  const errorAnalysis = {
+    lesson_key: reportLessonTarget.lesson_key,
+    lesson_title: 'Checking Multi-Digit Calculations',
+    completed_at: '2026-10-26T15:00:00.000Z',
+    procedure_released: true,
+    integration_confirmed: true,
+    variation_confirmed: true,
+    component_state: [
+      { id: 'calculate', name: 'Solve multi-digit whole-number calculations', evidenceState: 'independent', lastEvidence: { independent: true, varied: true, integrated: true }, verification: { active: false } },
+      { id: 'estimate', name: 'Estimate multi-digit operation results', evidenceState: 'independent', lastEvidence: { independent: true, varied: true, integrated: true }, verification: { active: false } },
+      { id: 'errors', name: 'Analyze errors in multi-step situations', evidenceState: 'independent', lastEvidence: { independent: true, varied: true, integrated: true }, verification: { active: false } },
+    ],
+  }
+  const interrupted = {
+    placement_kind: 'actual', historical_record: false, actual_kind: 'incomplete',
+    planned_date: '2026-11-17', actual_at: '2026-11-17T15:00:00.000Z',
+    subject: 'Math', title: 'Diagnosing Multi-Digit Problem-Solving Errors',
+    lesson_key: 'generated/unfinished-math.json', item_type: 'lesson',
+  }
+  const targets = [target, reportLessonTarget, { lesson_key: interrupted.lesson_key, requirement_key: whole.requirement_key, planning_group_key: whole.planning_group_key }]
+  const states = projectCurriculumState({
+    facilitatorId: 'facilitator-1', learnerId: 'learner-1', period: PERIOD,
+    requirements: [whole], timelineItems: [interrupted], lessonTargets: targets,
+    liftoffRecords: [liftoff, errorAnalysis], cutoffDate: '2026-11-30',
+  })
+  assert.equal(states[0].mastery_state, 'unresolved', 'an incomplete later lesson is not proof that earlier skill mastery disappeared')
+  assert.ok(states[0].projection.skill_map.demonstrated_skill_keys.includes('math.whole_number.add_multi_digit'))
+  assert.ok(states[0].projection.skill_map.demonstrated_skill_keys.includes('math.word_problem.integrate_two_step'))
+  assert.ok(states[0].projection.skill_map.inferred_skill_keys.includes('math.word_problem.sequence_operations'))
+
+  const guidance = buildCurriculumCandidateContext({
+    activeRevision: activeRevision(), period: PERIOD, contractVersion: CONTRACT,
+    requirements: [whole], states, requestedSubjects: ['Math'],
+    deferredGroupsBySubject: { math: ['math:whole-number-operations'] },
+    today: '2026-11-30', targetWeekStart: '2026-11-30',
+  })
+  const candidate = guidance.subjects.math.candidates.find((row) => row.requirement_key === whole.requirement_key)
+  assert.equal(candidate.eligible, true, 'a different unmastered skill permits a focused return within the same curriculum group')
+  assert.deepEqual(candidate.skill_map.eligible_skill_keys, ['math.word_problem.sequence_operations', 'math.word_problem.carry_forward_intermediate_result', 'math.word_problem.select_operations', 'math.word_problem.track_remaining_steps'])
+  assert.equal(candidate.skill_map.recommended_skill_key, 'math.word_problem.sequence_operations')
+})
+
+test('a fully demonstrated skill map can move to broader curriculum application while retention remains distinct', () => {
+  const whole = requirement({ key: 'math:whole-number-operations', group: 'math:whole-number-operations' })
+  const states = [{
+    requirement_key: whole.requirement_key,
+    coverage_state: 'covered',
+    mastery_state: 'unresolved',
+    retention_state: 'not_measured',
+    consecutive_exposures: 0,
+    projection: {
+      skill_map: {
+        version: 1,
+        required_skill_keys: ['math.whole_number.add_multi_digit'],
+        support_skill_keys: ['math.word_problem.track_remaining_steps'],
+        demonstrated_skill_keys: ['math.whole_number.add_multi_digit', 'math.word_problem.track_remaining_steps'],
+        required_mastery_complete: true,
+        eligible_skill_keys: [],
+        skills: [],
+      },
+    },
+  }]
+  const guidance = buildCurriculumCandidateContext({
+    activeRevision: activeRevision(), period: PERIOD, contractVersion: CONTRACT,
+    requirements: [whole], states, requestedSubjects: ['Math'],
+    today: '2026-11-30', targetWeekStart: '2026-11-30',
+  })
+  const candidate = guidance.subjects.math.candidates.find((row) => row.requirement_key === whole.requirement_key)
+  assert.equal(candidate.eligible, true)
+  assert.equal(candidate.skill_map.required_mastery_complete, true)
+  assert.equal(candidate.skill_map.recommended_skill_key || null, null)
+  assert.equal(candidate.state.retention, 'not_measured')
+})
+
+test('a support-skill lesson retains its associated requirement as context without assigning standard-level assessment credit', () => {
+  const normalized = normalizeGenerationRequest({
+    title: 'Keep Track of the Remaining Steps',
+    subject: 'math',
+    grade: '5',
+    difficulty: 'beginner',
+    curriculumTargets: {
+      primaryRequirement: null,
+      requirementContext: {
+        key: 'facilitator:whole-number-operations',
+        statement: 'Build fluency with multi-digit whole-number operations and solve multi-step problems.',
+        planningGroupKey: 'math:whole-number-operations',
+      },
+      skillTargets: [{
+        key: 'math.word_problem.track_remaining_steps',
+        title: 'Keep track of the remaining steps',
+        description: 'Keep the original question and remaining operations visible.',
+        role: 'support',
+        prerequisites: ['math.word_problem.sequence_operations'],
+        masteredPrerequisites: ['math.word_problem.sequence_operations'],
+      }],
+    },
+  })
+  assert.equal(normalized.ok, true)
+  assert.equal(normalized.request.curriculumTargets.primaryRequirement, null)
+  assert.equal(normalized.request.curriculumTargets.requirementContext.key, 'facilitator:whole-number-operations')
+  assert.equal(normalized.request.curriculumTargets.skillTargets[0].role, 'support')
+})
+
+test('demonstrating a support skill updates its skill evidence without awarding the broad requirement', () => {
+  const whole = requirement({ key: 'math:whole-number-operations', group: 'math:whole-number-operations' })
+  const states = projectCurriculumState({
+    facilitatorId: 'facilitator-1',
+    learnerId: 'learner-1',
+    period: PERIOD,
+    requirements: [whole],
+    timelineItems: [],
+    lessonTargets: [],
+    liftoffRecords: [{
+      lesson_key: 'generated/support-only.json',
+      lesson_title: 'Keep Track of the Remaining Steps',
+      completed_at: '2026-11-30T15:00:00.000Z',
+      component_state: [{
+        id: 'support',
+        name: 'Keep track of the remaining steps',
+        skillKey: 'math.word_problem.track_remaining_steps',
+        evidenceState: 'independent',
+        lastEvidence: { independent: true, result: 'independent_success', varied: true },
+        verification: { active: false },
+      }],
+    }],
+  })
+  assert.equal(states[0].mastery_state, 'not_measured')
+  assert.equal(states[0].coverage_state, 'not_started')
+  assert.equal(states[0].projection.skill_map.skills.find((skill) => skill.key === 'math.word_problem.track_remaining_steps').status, 'demonstrated')
 })

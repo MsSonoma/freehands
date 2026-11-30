@@ -43,7 +43,7 @@ function compactRows(value, limit = 8) {
     if (typeof row === 'string') return clean(row, 500)
     if (!row || typeof row !== 'object') return row
     const out = {}
-    for (const key of ['id', 'term', 'definition', 'question', 'prompt', 'answer', 'expected', 'expectedAny', 'choices', 'correct', 'text', 'title', 'name', 'description', 'objective', 'evidenceType']) {
+    for (const key of ['id', 'term', 'definition', 'question', 'prompt', 'answer', 'expected', 'expectedAny', 'choices', 'correct', 'text', 'title', 'name', 'description', 'objective', 'evidenceType', 'skillKey']) {
       if (row[key] != null) out[key] = row[key]
     }
     return out
@@ -59,6 +59,8 @@ function compactLesson(lesson = {}) {
     blurb: clean(lesson.blurb || lesson.description, 1200),
     teachingNotes: clean(lesson.teachingNotes || lesson.teaching_notes, 5000),
     objectives: compactRows(lesson.objectives || lesson.learningObjectives || lesson.learning_objectives, 16),
+    curriculumRequirementContext: lesson.curriculumTargets?.requirementContext ? { key: clean(lesson.curriculumTargets.requirementContext.key, 240), statement: clean(lesson.curriculumTargets.requirementContext.statement, 1200), planningGroupKey: clean(lesson.curriculumTargets.requirementContext.planningGroupKey, 240) } : null,
+    curriculumSkillTargets: Array.isArray(lesson.curriculumTargets?.skillTargets) ? lesson.curriculumTargets.skillTargets.slice(0, 4).map((target) => ({ key: clean(target.key, 160), title: clean(target.title, 240), description: clean(target.description, 600), role: clean(target.role, 40), prerequisites: Array.isArray(target.prerequisites) ? target.prerequisites.slice(0, 12) : [], masteredPrerequisites: Array.isArray(target.masteredPrerequisites) ? target.masteredPrerequisites.slice(0, 12) : [], masteredPrerequisiteTitles: Array.isArray(target.masteredPrerequisiteTitles) ? target.masteredPrerequisiteTitles.slice(0, 12) : [], masteredPrerequisiteEvidence: Array.isArray(target.masteredPrerequisiteEvidence) ? target.masteredPrerequisiteEvidence.slice(0, 12) : [], inferredPrerequisites: Array.isArray(target.inferredPrerequisites) ? target.inferredPrerequisites.slice(0, 12) : [], inferredPrerequisiteTitles: Array.isArray(target.inferredPrerequisiteTitles) ? target.inferredPrerequisiteTitles.slice(0, 12) : [], inferredPrerequisiteEvidence: Array.isArray(target.inferredPrerequisiteEvidence) ? target.inferredPrerequisiteEvidence.slice(0, 12) : [] })) : [],
     vocab: compactRows(lesson.vocab || lesson.vocabulary, 16),
     discussion: compactRows(lesson.discussion, 8),
     comprehension: compactRows(lesson.comprehension, 10),
@@ -127,11 +129,28 @@ function baseMethod() {
   ].join('\n')
 }
 
+function validateCurriculumSkillTarget(componentMap, nextAction, lesson) {
+  const targets = (Array.isArray(lesson?.curriculumSkillTargets) ? lesson.curriculumSkillTargets : [])
+    .filter((target) => clean(target?.key, 160))
+  if (!targets.length) return { ok: true }
+  const targetIds = new Set(targets.map((target) => target.key))
+  const components = componentMap.filter((component) => targetIds.has(component.skillKey))
+  const missing = targets.filter((target) => !components.some((component) => component.skillKey === target.key))
+  if (missing.length) return { ok: false, reason: `The component map omitted the authorized curriculum skill target: ${missing.map((target) => target.title || target.key).join(', ')}. Add a component with the exact skillKey and teach that skill.` }
+  const componentIds = new Set(components.map((component) => component.id))
+  if (!(nextAction?.targetComponentIds || []).some((id) => componentIds.has(id))) {
+    return { ok: false, reason: 'The first diagnostic probe must target the authorized curriculum skill component, not a previously demonstrated prerequisite.' }
+  }
+  return { ok: true }
+}
+
 function initializePrompt(lesson) {
   return `${baseMethod()}
 ${buildLearnerLanguageGuidance({ grade: lesson?.grade || lesson?.gradeLevel })}
 
 The learner-facing fields learnerMessage and nextAction.problem.prompt MUST follow the learner-language contract above. Keep all Liftoff analysis, component language, evidence language, and release reasoning internal.
+
+CURRICULUM SKILL IDENTITY: The lesson may include curriculumSkillTargets with stable keys. When a target is supplied, include its exact key as skillKey on the component that teaches and assesses that exact skill. Do not invent or alter keys. Supporting prerequisites that have already been demonstrated must not be treated as unmastered targets. Inferred prerequisite evidence records earlier integrated success but is not independent mastery: keep it distinct, do not report it as demonstrated, and use a fresh varied problem to verify the selected skill. A target with role support is an access skill, not proof of mastery of the associated curriculum requirement; it is essential to this lesson only. For a support target, use a blank or partially empty organizer that keeps the original task visible without identifying the next operation or supplying an answer, then transfer responsibility to the learner. Keep the skill identity on the component so later lessons can recognize this evidence.
 
 TASK: Decompose this lesson into real knowledge/decision/procedure components that can transfer from teacher provision to learner responsibility. Do not invent fake steps merely to create a longer list. A conceptual lesson may have fewer components than a procedural math lesson. Dependencies must reference component ids. When the lesson supplies learningObjectives with ids, use those exact ids for their essential component counterparts. Teach every listed objective, including explanation and justification, not merely neighboring arithmetic. You may add nonessential prerequisite components as needed. Do not downgrade a reasoning objective to just calculating an answer.
 
@@ -146,6 +165,7 @@ Return exactly this shape:
       "id": "short-stable-id",
       "name": "learner-relevant component",
       "description": "what the learner must eventually do without content provision",
+      "skillKey": "exact supplied curriculum skill key or null",
       "dependencies": [],
       "importance": 1,
       "essential": true
@@ -443,6 +463,7 @@ function devInitialization(lesson) {
     componentMap: [{
       id: 'core-skill',
       name: 'Core skill',
+      skillKey: clean(lesson?.curriculumSkillTargets?.[0]?.key, 160) || null,
       description: clean(lesson?.blurb || lesson?.description || lesson?.teachingNotes, 500) || `Apply the central idea in ${title}.`,
       dependencies: [],
       importance: 5,
@@ -810,7 +831,8 @@ export async function POST(request) {
         const componentMap = normalizeLiftoffComponentMap(fallback.componentMap)
         const nextAction = normalizeActionForValidation(fallback.nextAction, componentMap.map((component) => component.id))
         const validation = validateInitializationProblems(fallback.modeledProblem, nextAction)
-        if (!validation.ok) return NextResponse.json({ error: 'Development Liftoff fallback did not produce a different problem.' }, { status: 500 })
+        const skillValidation = validateCurriculumSkillTarget(componentMap, nextAction, lesson)
+        if (!validation.ok || !skillValidation.ok) return NextResponse.json({ error: 'Development Liftoff fallback did not produce a valid curriculum skill probe.' }, { status: 500 })
         return NextResponse.json({
           ok: true,
           mode,
@@ -851,7 +873,8 @@ export async function POST(request) {
         }
         const nextAction = normalizeActionForValidation(parsed.nextAction, componentMap.map((component) => component.id))
         const validation = validateInitializationProblems(parsed.modeledProblem, nextAction)
-        if (validation.ok) {
+        const skillValidation = validateCurriculumSkillTarget(componentMap, nextAction, lesson)
+        if (validation.ok && skillValidation.ok) {
           return NextResponse.json({
             ok: true,
             mode,
@@ -864,7 +887,7 @@ export async function POST(request) {
           })
         }
         if (attempt >= 2) break
-        modelText = await retryForDifferentProblem(prompt, validation.priorProblems || [], validation.reason)
+        modelText = await retryForDifferentProblem(prompt, validation.priorProblems || [], skillValidation.ok ? validation.reason : skillValidation.reason)
         modelResult = await parseSafeModelResponse(modelText)
         if (modelResult.error) break
         parsed = modelResult.parsed

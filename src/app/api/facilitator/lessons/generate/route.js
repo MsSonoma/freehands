@@ -6,6 +6,7 @@ import { canonicalizeAiGeneratedLessonChoices } from '../../../../lib/aiGenerate
 import { improveGeneratedLessonAssessment } from '../../../../lib/lessonAssessmentReview.mjs'
 import { buildCanonicalLessonIdentity, normalizeGenerationRequest } from '../../../../lib/facilitatorPreparation.mjs'
 import { requireAssociationLearner, upsertLessonAssociation } from '../../../../lib/syllabus/lessonAssociations.server.mjs'
+import { isCurriculumSkillKey } from '../../../../lib/syllabus/curriculumSkillGraph.mjs'
 import {
   MaterializationGenerationError,
   recoverOrGenerateMaterializationArtifact,
@@ -89,18 +90,65 @@ const CURRICULUM_ITEM_POOLS = Object.freeze([
 
 function applyCurriculumTargetsToLesson(lesson, curriculumTargets) {
   const key = curriculumTargets?.primaryRequirement?.key
-  if (!key) return lesson
-  const tagged = {
-    ...lesson,
-    curriculumTargets,
+  const skillTargets = (Array.isArray(curriculumTargets?.skillTargets) ? curriculumTargets.skillTargets : [])
+    .filter((target) => isCurriculumSkillKey(target?.key))
+    .map((target) => ({
+      key: target.key,
+      title: String(target.title || '').trim(),
+      description: String(target.description || '').trim(),
+      role: target.role === 'support' ? 'support' : 'required',
+      prerequisites: Array.isArray(target.prerequisites) ? target.prerequisites.filter(isCurriculumSkillKey) : [],
+      masteredPrerequisites: Array.isArray(target.masteredPrerequisites) ? target.masteredPrerequisites.filter(isCurriculumSkillKey) : [],
+      masteredPrerequisiteTitles: Array.isArray(target.masteredPrerequisiteTitles) ? target.masteredPrerequisiteTitles.map((title) => String(title || '').trim()).filter(Boolean) : [],
+      masteredPrerequisiteEvidence: Array.isArray(target.masteredPrerequisiteEvidence) ? target.masteredPrerequisiteEvidence : [],
+      inferredPrerequisites: Array.isArray(target.inferredPrerequisites) ? target.inferredPrerequisites.filter(isCurriculumSkillKey) : [],
+      inferredPrerequisiteTitles: Array.isArray(target.inferredPrerequisiteTitles) ? target.inferredPrerequisiteTitles.map((title) => String(title || '').trim()).filter(Boolean) : [],
+      inferredPrerequisiteEvidence: Array.isArray(target.inferredPrerequisiteEvidence) ? target.inferredPrerequisiteEvidence : [],
+    }))
+  if (!key && !skillTargets.length) return lesson
+  const tagged = { ...lesson, curriculumTargets: { ...curriculumTargets, skillTargets } }
+  if (skillTargets.length) {
+    const objectives = Array.isArray(tagged.learningObjectives) ? [...tagged.learningObjectives] : []
+    for (const target of skillTargets) {
+      const existingIndex = objectives.findIndex((objective) => objective?.skillKey === target.key)
+      const objective = {
+        id: existingIndex >= 0 ? objectives[existingIndex].id : `curriculum-skill-${target.key.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`,
+        name: target.title,
+        description: target.description,
+        evidenceType: 'application',
+        skillKey: target.key,
+      }
+      if (existingIndex >= 0) objectives[existingIndex] = { ...objectives[existingIndex], ...objective }
+      else objectives.push(objective)
+    }
+    tagged.learningObjectives = objectives
   }
-  for (const pool of CURRICULUM_ITEM_POOLS) {
-    if (!Array.isArray(tagged[pool])) continue
-    tagged[pool] = tagged[pool].map((item) => (
-      item && typeof item === 'object' && !Array.isArray(item)
-        ? { ...item, conceptId: key }
-        : item
-    ))
+  if (key) {
+    for (const pool of CURRICULUM_ITEM_POOLS) {
+      if (!Array.isArray(tagged[pool])) continue
+      tagged[pool] = tagged[pool].map((item) => (
+        item && typeof item === 'object' && !Array.isArray(item)
+          ? { ...item, conceptId: key }
+          : item
+      ))
+    }
+  } else if (skillTargets.length) {
+    // Supporting skills must not be converted into broad standard-level assessment evidence.
+    for (const pool of CURRICULUM_ITEM_POOLS) {
+      if (!Array.isArray(tagged[pool])) continue
+      tagged[pool] = tagged[pool].map((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return item
+        const { conceptId, ...withoutBroadConcept } = item
+        return withoutBroadConcept
+      })
+    }
+    if (Array.isArray(tagged.learningObjectives)) {
+      tagged.learningObjectives = tagged.learningObjectives.map((objective) => {
+        if (!objective || typeof objective !== 'object' || Array.isArray(objective)) return objective
+        const { conceptId, ...withoutBroadConcept } = objective
+        return withoutBroadConcept
+      })
+    }
   }
   return tagged
 }
@@ -115,10 +163,17 @@ function buildPrompt({ title, subject, difficulty, grade, description, notes, vo
     notesGuidance = ` Additional guidance for lesson creation: ${notes.trim()}.`
   }
   let curriculumGuidance = ''
-  if (curriculumTargets?.primaryRequirement?.key) {
-    const statement = String(curriculumTargets.primaryRequirement.statement || '').trim()
-    const instructionalChange = String(curriculumTargets.instructionalChange || '').trim()
-    curriculumGuidance = ` Curriculum target identity: ${curriculumTargets.primaryRequirement.key}. ${statement ? `Required learning: ${statement}. ` : ''}${instructionalChange ? `Instructional progression requirement: ${instructionalChange}. ` : ''}Keep the lesson and every assessment item centered on this target; do not silently substitute a neighboring topic.`
+  const requirementContext = curriculumTargets?.primaryRequirement || curriculumTargets?.requirementContext || null
+  const skill = curriculumTargets?.skillTargets?.[0]
+  if (requirementContext?.key || skill?.key) {
+    const statement = String(requirementContext?.statement || '').trim()
+    const instructionalChange = String(curriculumTargets?.instructionalChange || '').trim()
+    const prerequisiteNames = (skill?.masteredPrerequisiteTitles || skill?.masteredPrerequisites || []).join(', ')
+    const inferredPrerequisiteNames = (skill?.inferredPrerequisiteTitles || skill?.inferredPrerequisites || []).join(', ')
+    const requirementLine = curriculumTargets?.primaryRequirement?.key
+      ? `Curriculum target identity: ${curriculumTargets.primaryRequirement.key}. ${statement ? `Required learning: ${statement}. ` : ''}`
+      : `Associated curriculum requirement (context only, not this lesson's mastery target): ${requirementContext?.key || ''}. ${statement ? `${statement}. ` : ''}`
+    curriculumGuidance = ` ${requirementLine}${instructionalChange ? `Instructional progression requirement: ${instructionalChange}. ` : ''}${skill ? `This lesson's exact skill target is ${skill.key}: ${skill.title}. ${skill.description} Target role: ${skill.role}. ${prerequisiteNames ? `Already demonstrated prerequisite skills: ${prerequisiteNames}. Treat these as ready and do not reteach them as lesson objectives. ` : ''}${inferredPrerequisiteNames ? `Prior integrated evidence suggests readiness in these prerequisite skills but they have not been independently demonstrated: ${inferredPrerequisiteNames}. Do not call them mastered; use a fresh example to check transfer while keeping the lesson focused on the selected skill. ` : ''}${skill.role === 'support' ? 'This is a supporting skill, not direct evidence of mastery of the associated state requirement. Do not claim or assess the broad requirement as mastered from this lesson. Use a blank or partially empty organizer that keeps context visible but does not identify the next operation or supply an answer; gradually transfer responsibility to the learner. ' : ''}Teach and independently assess this exact skill. ` : ''}Keep the lesson and every assessment item centered on the authorized skill; do not silently substitute a neighboring topic.`
   }
   const difficultyCalibration = String(difficulty || '').trim().toLowerCase() === 'beginner'
     ? [
@@ -140,7 +195,7 @@ function buildPrompt({ title, subject, difficulty, grade, description, notes, vo
   "blurb": "string",
   "vocab": [{"term": "string", "definition": "string"}],
   "teachingNotes": "string",
-  "learningObjectives": [{"id": "objective-1", "name": "specific demonstrated skill", "description": "observable action the learner must perform", "evidenceType": "reasoned_explanation|calculation|application|recognition"}],
+  "learningObjectives": [{"id": "objective-1", "name": "specific demonstrated skill", "description": "observable action the learner must perform", "evidenceType": "reasoned_explanation|calculation|application|recognition", "skillKey": "exact supplied curriculum skill key when one is targeted"}],
   "baseline": [{"id": "baseline-1", "question": "short, low-pressure pre-instruction question", "expectedAny": ["answer"]}],
   "retention": [{"id": "retention-1", "question": "legacy delayed retention question", "choices": ["A", "B", "C", "D"], "correct": 2, "expectedAny": ["correct answer text"]}],
   "dailyFollowup": [{"id": "daily-followup-1", "question": "daily follow-up question", "choices": ["A", "B", "C", "D"], "correct": 1, "expectedAny": ["correct answer text"]}],
@@ -151,6 +206,12 @@ function buildPrompt({ title, subject, difficulty, grade, description, notes, vo
   "shortanswer": [{"question": "string", "expectedAny": ["answer"]}],
   "test": [{"id": "reserved-test-1", "objectiveId": "objective-1", "question": "held-out question assessing exactly this learning objective", "expectedAny": ["correct result or defensible reference explanation"], "keywords": ["key idea"], "minKeywords": 1}]
 }
+
+SKILL-LEVEL CURRICULUM REQUIREMENTS:
+- When a canonical skill target is supplied, include that exact skillKey on its learning objective. Keep the lesson centered on that skill, not the entire broad standard.
+- Previously demonstrated prerequisites are evidence of readiness. Do not reteach them, create new objectives for them, or use them as the lesson's independent test target unless new contradictory evidence specifically requires verification.
+- Inferred prerequisite evidence is not independent mastery. Acknowledge the prior integrated success, avoid restarting already-demonstrated arithmetic, and verify the selected target on a fresh problem with reduced scaffolding.
+- A supporting skill may improve access to a required standard but does not itself count as mastery of the standard.
 
 ACCESSIBLE MASTERY REQUIREMENTS (all difficulty levels):
 - Treat the broad curriculum statement as a sequence of teachable skills, not a requirement to teach every subskill in one lesson. Choose a small coherent set of observable objectives that fit the lesson title and description; do not claim mastery of unassessed skills.

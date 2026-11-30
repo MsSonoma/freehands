@@ -732,6 +732,17 @@ export function createSyllabusRepository(admin) {
       throwOn(error, 'Failed to update learner curriculum state')
       return data || []
     },
+    async listAllSlateLiftoffRecords(facilitatorId, learnerId) {
+      const { data, error } = await admin.from('slate_liftoff_records')
+        .select('lesson_key, lesson_title, subject, protocol_version, started_at, completed_at, component_state, integration_confirmed, variation_confirmed, procedure_released, source')
+        .eq('facilitator_id', facilitatorId)
+        .eq('learner_id', learnerId)
+        .order('completed_at', { ascending: true })
+        .limit(500)
+      if (error?.code === '42P01') return []
+      throwOn(error, 'Failed to load cross-lesson Liftoff skill evidence')
+      return data || []
+    },
     async listLessonCurriculumTargets(facilitatorId, learnerId, lessonKeys = []) {
       let query = admin.from('lesson_curriculum_targets').select('*')
         .eq('facilitator_id', facilitatorId)

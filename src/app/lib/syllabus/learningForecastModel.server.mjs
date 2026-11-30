@@ -163,6 +163,21 @@ export function validateInstructionalForecastItems(items, slots = [], context = 
       throw new Error('Instructional forecast repeated the title of a deferred unfinished lesson; choose fresh territory or a different prerequisite')
     }
     const curriculumSelection = validateCurriculumSelection({ item, slot, context, planningMove })
+    const skillMap = curriculumSelection.candidate?.skill_map || null
+    const skillKey = clean(item?.skill_key, 160)
+    if (skillMap) {
+      const eligibleSkillKeys = Array.isArray(skillMap.eligible_skill_keys) ? skillMap.eligible_skill_keys : []
+      const recommendedSkillKey = clean(skillMap.recommended_skill_key)
+      if (recommendedSkillKey) {
+        if (!eligibleSkillKeys.includes(skillKey) || skillKey !== recommendedSkillKey) {
+          throw new Error('Instructional forecast must select the server-recommended next skill in the learner prerequisite map')
+        }
+      } else if (!skillMap.required_mastery_complete || skillKey) {
+        throw new Error('Instructional forecast must select an eligible skill or a mapped-skills-complete integration check')
+      }
+    } else if (skillKey) {
+      throw new Error('Instructional forecast invented a skill target without a server-authorized skill map')
+    }
     const subjectBreadth = breadthForSubject(context, slot.subject)
 
     if (!curriculumSelection.candidate) {
@@ -239,6 +254,7 @@ export function validateInstructionalForecastItems(items, slots = [], context = 
       strand,
       planning_reason: planningReason || null,
       requirement_key: curriculumSelection.requirementKey,
+      skill_key: skillKey || null,
       planning_group_key: curriculumSelection.planningGroupKey,
       instructional_change: curriculumSelection.instructionalChange,
       exposure_number: exposureNumber,
@@ -257,6 +273,9 @@ export async function generateInstructionalForecastItems({ slots, context, fetch
       ? 'When curriculum_guidance supplies candidates for a subject, choose exactly one eligible requirement_key from that subject. Never invent, rename, merge, or substitute requirement identifiers. If a subject has no eligible requirements and required_remaining is zero, requirement_key may be null and you should branch into age-appropriate breadth or facilitator-goal work.'
       : 'When no curriculum contract exists for a subject, plan broad instructional coverage using subject_breadth.',
     'For every slot choose planning_move: branch, continue, return, or facilitator_goal. Then choose a broad strand, title, and concise description.',
+    'When the selected curriculum candidate includes skill_map and has recommended_skill_key, select exactly that key as skill_key. This is the next skill chosen by the server from the prerequisite map; do not substitute another eligible skill. A skill with inferred_demonstrated evidence is NOT mastered: it records a prior successful integrated/scaffolded performance and is eligible for a fresh independent transfer demonstration. Use a materially different example and representation to verify it; do not reteach its already-demonstrated arithmetic prerequisites. A supporting skill may be used as an instructional scaffold, but must not replace the recommended required skill or count as state-standard mastery. If the map says required_mastery_complete and has no recommended_skill_key, set skill_key to null and design an integrated application/verification of the broader curriculum requirement in a new context. Do not reteach the mapped individual skills; require independent evidence before claiming the broad requirement is mastered.',
+    'If a selected skill has inferred prerequisite evidence, acknowledge that earlier integrated success without treating it as proof of independent transfer. Teach the recommended skill directly, using a visible but initially blank organizer when helpful; progressively remove verbal and visual prompting. Keep already-demonstrated arithmetic out of the lesson objective and independent test.',
+    'If a candidate skill map shows that all required skills are directly demonstrated and the only eligible target is a supporting skill, design a focused bridge lesson for that support skill. Do not recreate the prior broad lesson or retest all mastered components.',
     'Learning history is evidence, not a command to continue the newest topic. Recent successful instruction is a reason to move on, not a reason to repeat it.',
     'deferred_lessons are repeated unfinished lessons, not evidence that the learner lacks the whole skill. Prefer fresh, eligible territory in that subject or a smaller prerequisite with materially different instruction. Do not repeat their title or recreate the same failed lesson. Preserve the unresolved requirement for a later return.',
     'Choose a narrow observable skill inside broad requirements. Consider prerequisite readiness and coherent progression before coverage pressure; when framework links are absent, use subject knowledge to sequence skills without inventing prerequisite records. Avoid making one unresolved requirement a barrier to independent topics.',
@@ -275,7 +294,7 @@ export async function generateInstructionalForecastItems({ slots, context, fetch
   ].join(' ')
 
   const userPayload = {
-    task: 'Return {"items":[{"requirement_key":"exact eligible key or null when no eligible contract requirement exists","planning_move":"branch|continue|return|facilitator_goal","strand":"broad instructional strand","planning_reason":"brief reason or empty for branch","instructional_change":"required concrete change for recovery/return, otherwise empty","title":"lesson title","description":"concise lesson description"}]} with exactly one item per server-owned slot, in the same order.',
+    task: 'Return {"items":[{"requirement_key":"exact eligible key or null when no eligible contract requirement exists","skill_key":"exact eligible skill key when the selected candidate supplies a skill_map, otherwise null","planning_move":"branch|continue|return|facilitator_goal","strand":"broad instructional strand","planning_reason":"brief reason or empty for branch","instructional_change":"required concrete change for recovery/return, otherwise empty","title":"lesson title","description":"concise lesson description"}]} with exactly one item per server-owned slot, in the same order.',
     slots: slots.map((slot) => ({ subject: slot.subject })),
     learner: context.learner || null,
     syllabus: context.syllabus,
