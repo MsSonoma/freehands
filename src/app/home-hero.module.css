@@ -161,3 +161,36 @@
     margin: 0; /* align with title's left edge */
   }
 }
+
+.gamesAccessRow {
+  display: flex;
+  justify-content: center;
+  margin-top: clamp(20px, 4vh, 34px);
+}
+
+.gamesAccessButton {
+  border: 0;
+  padding: 5px 9px;
+  background: transparent;
+  color: #969696;
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  opacity: 0.58;
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.gamesAccessButton:hover,
+.gamesAccessButton:focus-visible {
+  opacity: 0.95;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.gamesAccessButton:focus-visible {
+  outline: 2px solid #aaa;
+  outline-offset: 3px;
+  border-radius: 3px;
+}

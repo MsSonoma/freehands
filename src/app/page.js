@@ -1,5 +1,6 @@
 import styles from './home-hero.module.css';
 import Image from 'next/image';
+import GamesMenuButton from './GamesMenuButton';
 
 export default function Home() {
   return (
@@ -48,6 +49,9 @@ export default function Home() {
             >
               Learn about Ms. Sonoma at mssonoma.com →
             </a>
+          </div>
+          <div className={styles.gamesAccessRow}>
+            <GamesMenuButton className={styles.gamesAccessButton} />
           </div>
         </div>
       </div>

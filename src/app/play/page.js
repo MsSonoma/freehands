@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import styles from './play.module.css';
+import GameAccessGate from './GameAccessGate';
 
 export const metadata = {
   title: 'Game Library',
@@ -23,6 +24,7 @@ const GAMES = [
 
 export default function GameLibraryPage() {
   return (
+    <GameAccessGate>
     <main className={styles.page}>
       <header className={styles.header}>
         <a className={styles.siteLink} href="https://mssonoma.com">
@@ -48,5 +50,6 @@ export default function GameLibraryPage() {
         ))}
       </section>
     </main>
+    </GameAccessGate>
   );
 }
