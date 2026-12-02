@@ -117,7 +117,7 @@ function buildReviewResultContext(history) {
   });
 }
 
-function pendingRunCard(run, items, events) {
+function pendingRunCard(run, items, events, teacherPreference = null) {
   const completed = new Set(resultEvents(events).map((event) => String(event.review_item_id)));
   const pendingItems = items.filter((item) => !completed.has(String(item.id)));
   if (!pendingItems.length) return null;
@@ -139,9 +139,9 @@ function pendingRunCard(run, items, events) {
         : 'See what you remember from recent lessons',
     item_count: items.length,
     remaining_count: pendingItems.length,
-    instructional_teacher: ['sonoma', 'webb', 'slate'].includes(String(run.metadata?.instructional_teacher || '').toLowerCase())
+    instructional_teacher: teacherPreference?.instructional_teacher || (['sonoma', 'webb', 'slate'].includes(String(run.metadata?.instructional_teacher || '').toLowerCase())
       ? String(run.metadata.instructional_teacher).toLowerCase()
-      : 'slate',
+      : 'slate'),
     resume: presentedEvents(events).length > 0,
   };
 }
@@ -256,6 +256,7 @@ export async function buildFollowUpAvailability({
         run,
         itemsByRun.get(String(run.id)) || [],
         eventsByRun.get(String(run.id)) || [],
+        run.review_type === REVIEW_TYPES.DAILY_REVIEW ? teacherPreferenceByCycle.get(`${run.review_type}:${run.cycle_key}`) : null,
       );
       if (card) {
         activeCycles.add(`${run.review_type}:${run.cycle_key}`);
@@ -391,6 +392,7 @@ export async function buildFollowUpAvailability({
         currentRun,
         itemsByRun.get(String(currentRun.id)) || [],
         eventsByRun.get(String(currentRun.id)) || [],
+        teacherPreferenceByCycle.get(`${currentRun.review_type}:${currentRun.cycle_key}`),
       );
       if (card) cards.unshift(card);
     } else {
@@ -488,7 +490,31 @@ export async function startFollowUpRun({
   instructionalTeacher = null,
   now = new Date().toISOString(),
 } = {}) {
-  if (card.run_id) return repository.getRun({ userId, runId: card.run_id });
+  if (card.run_id) {
+    const run = await repository.getRun({ userId, runId: card.run_id });
+    if (!run || run.learner_id !== learnerId) throw new Error('Review run not found');
+    if (run.review_type === REVIEW_TYPES.DAILY_FOLLOWUP || run.status !== 'active') return run;
+    const previousTeacher = ['sonoma', 'webb', 'slate'].includes(run.metadata?.instructional_teacher)
+      ? run.metadata.instructional_teacher : 'slate';
+    const selection = card.instructional_teacher || previousTeacher;
+    const requested = String(instructionalTeacher || '').toLowerCase();
+    if (selection === 'learner' && !['sonoma', 'webb', 'slate'].includes(requested)) {
+      throw new Error('Choose a review teacher before resuming.');
+    }
+    const nextTeacher = selection === 'learner' ? requested : selection;
+    if (nextTeacher === previousTeacher) return run;
+    const changes = Array.isArray(run.metadata?.teacher_changes) ? run.metadata.teacher_changes : [];
+    const updated = await repository.updateActiveReviewTeacher({
+      userId, learnerId, runId: run.id, expectedUpdatedAt: run.updated_at,
+      metadata: {
+        ...run.metadata,
+        instructional_teacher: nextTeacher,
+        teacher_changes: [...changes, { from: previousTeacher, to: nextTeacher, occurred_at: now }],
+      },
+    });
+    if (!updated?.id) throw new Error('Review changed. Reopen the review and try again.');
+    return updated;
+  }
   const selections = card._selections || [];
   if (!selections.length) throw new Error('Review selection is unavailable');
   const runId = randomId();
@@ -687,6 +713,7 @@ export async function presentFollowUpItem({ repository, userId, runId, itemId, n
     occurred_at: now,
     metadata: {
       review_type: state.run.review_type,
+      instructional_teacher: state.run.metadata?.instructional_teacher || 'slate',
       protocol_version: state.run.protocol_version,
       anchor_mastery_check_id: state.currentItem.anchor_mastery_check_id,
     },
@@ -726,7 +753,7 @@ export async function recordFollowUpAssistance({
     idempotency_key: `review-assistance:${state.currentItem.id}:${allowed.event_type}:${requestId || randomId()}`,
     occurred_at: now,
     assistance_level: allowed.assistance_level,
-    metadata: { review_type: state.run.review_type },
+    metadata: { review_type: state.run.review_type, instructional_teacher: state.run.metadata?.instructional_teacher || 'slate' },
   });
   return {
     kind: 'ok',
@@ -771,7 +798,7 @@ export async function respondToFollowUpItem({
       occurred_at: now,
       response_text: firstResponse,
       is_first_response: true,
-      metadata: { review_type: state.run.review_type },
+      metadata: { review_type: state.run.review_type, instructional_teacher: state.run.metadata?.instructional_teacher || 'slate' },
     });
     firstResponse = persistedResponse?.response_text ?? firstResponse;
   }
@@ -865,7 +892,7 @@ export async function respondToFollowUpItem({
     occurred_at: now,
     is_first_response: true,
     result: { correct: isCorrect },
-    metadata: { review_type: state.run.review_type },
+    metadata: { review_type: state.run.review_type, instructional_teacher: state.run.metadata?.instructional_teacher || 'slate' },
   });
   const result = await repository.insertEvent({
     run_id: state.run.id,
@@ -886,6 +913,7 @@ export async function respondToFollowUpItem({
     intervening_review_observed: priorDaily || legacyRetention || earlierSameAnchorReviews.length > 0,
     metadata: {
       review_type: state.run.review_type,
+      instructional_teacher: state.run.metadata?.instructional_teacher || 'slate',
       protocol_version: state.run.protocol_version,
       anchor_mastery_check_id: state.currentItem.anchor_mastery_check_id,
       independence_status: qualification.independenceStatus || qualification.independence_status || null,

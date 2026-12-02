@@ -1005,7 +1005,7 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
     if (!item?.review_ready || reviewStarting) return
     setReviewStarting(true)
     try {
-      if (item.review_run_id) {
+      if (item.review_run_id && !['daily_review', 'weekly_review'].includes(item.review_type)) {
         navigate(`/session/slate?reviewRunId=${encodeURIComponent(item.review_run_id)}`)
         return
       }

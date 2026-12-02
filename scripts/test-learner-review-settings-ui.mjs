@@ -233,7 +233,7 @@ test('settings API preserves weekly day while Weekly Reviews are toggled off and
   assert.equal(json.settings.weekly_review_day, 'tuesday')
 })
 
-test('Weekly Review teacher can be saved before unlock and becomes fixed after the run starts', async () => {
+test('Weekly Review teacher can be changed before unlock and during an active run', async () => {
   const repository = createSettingsRepository()
   const cycleKey = 'America/New_York:2026-09-28'
 
@@ -264,12 +264,12 @@ test('Weekly Review teacher can be saved before unlock and becomes fixed after t
     instructional_teacher: 'sonoma',
   })
   json = await response.json()
-  assert.equal(response.status, 409)
-  assert.match(json.error, /already started/i)
-  assert.equal(repository.preferences[0].instructional_teacher, 'webb')
+  assert.equal(response.status, 200)
+  assert.equal(json.preference.instructional_teacher, 'sonoma')
+  assert.equal(repository.preferences[0].instructional_teacher, 'sonoma')
 })
 
-test('Daily Review teacher is saved before lessons complete and locked when review starts', async () => {
+test('Daily Review teacher is saved before lessons complete and can change while active', async () => {
   const repository = createSettingsRepository()
   const cycleKey = 'America/New_York:2026-11-09'
   const selection = {
@@ -297,9 +297,18 @@ test('Daily Review teacher is saved before lessons complete and locked when revi
     status: 'active',
   })
   response = await callSettingsPatch(repository, { ...selection, instructional_teacher: 'slate' })
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).preference.instructional_teacher, 'slate')
+  assert.equal(repository.preferences[0].instructional_teacher, 'slate')
+
+  response = await callSettingsPatch(repository, { ...selection, instructional_teacher: 'learner' })
+  assert.equal(response.status, 200)
+  assert.equal(repository.preferences[0].instructional_teacher, 'learner')
+
+  repository.runs[0].status = 'completed'
+  response = await callSettingsPatch(repository, selection)
   assert.equal(response.status, 409)
-  assert.match((await response.json()).error, /already started/i)
-  assert.equal(repository.preferences[0].instructional_teacher, 'webb')
+  assert.equal(repository.preferences[0].instructional_teacher, 'learner')
 
   response = await callSettingsPatch(repository, { ...selection, review_type: 'daily_followup' })
   assert.equal(response.status, 400)

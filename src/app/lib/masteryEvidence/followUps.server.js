@@ -276,6 +276,19 @@ export function createSupabaseFollowUpRepository(admin, { client = null } = {}) 
       return data;
     },
 
+    async updateActiveReviewTeacher({ userId, learnerId, runId, expectedUpdatedAt, metadata }) {
+      let query = admin.from('learning_review_runs')
+        .update({ metadata, updated_at: new Date().toISOString() })
+        .eq('id', runId)
+        .eq('facilitator_id', userId)
+        .eq('learner_id', learnerId)
+        .eq('status', 'active');
+      if (expectedUpdatedAt) query = query.eq('updated_at', expectedUpdatedAt);
+      const { data, error } = await query.select('*').maybeSingle();
+      if (error) throw new Error(error.message || 'Review teacher update failed');
+      return data || null;
+    },
+
     async updateRun({ runId, updates }) {
       const { data, error } = await admin
         .from('learning_review_runs')

@@ -146,7 +146,7 @@ export async function POST(request, deps = {}) {
     if (!card) {
       return NextResponse.json({ ok: false, error: 'Follow-Up is no longer available' }, { status: 409 });
     }
-    if (card.instructional_teacher === 'learner' && !instructionalTeacher && !card.run_id) {
+    if (card.instructional_teacher === 'learner' && !instructionalTeacher) {
       return NextResponse.json({ ok: false, error: 'Choose a review teacher before starting.' }, { status: 400 });
     }
     const run = await startFollowUpRun({
@@ -206,8 +206,8 @@ export async function PATCH(request, deps = {}) {
         reviewType: body.review_type,
         cycleKey,
       });
-      if (existingRun?.id) {
-        return NextResponse.json({ ok: false, error: 'This review has already started, so its teacher is fixed.' }, { status: 409 });
+      if (existingRun?.status === 'completed') {
+        return NextResponse.json({ ok: false, error: 'This review is already completed.' }, { status: 409 });
       }
       const preference = await ctx.repository.upsertReviewTeacherPreference({
         userId: ctx.auth.user.id,

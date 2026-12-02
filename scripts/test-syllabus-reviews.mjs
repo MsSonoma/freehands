@@ -11,6 +11,9 @@ import {
 import {
   buildFollowUpAvailability,
   startFollowUpRun,
+  presentFollowUpItem,
+  respondToFollowUpItem,
+  loadFollowUpRunState,
 } from '../src/app/lib/masteryEvidence/followUps.service.js'
 import {
   buildDailyReviewCycles,
@@ -78,6 +81,12 @@ function repositoryFor(evidenceEvents = [anchor()]) {
       return data.runs.find((run) => run.id === runId && run.facilitator_id === userId) || null
     },
     async insertEvent(event) { data.events.push({ ...event }); return { ...event } },
+    async updateActiveReviewTeacher({ userId, learnerId, runId, metadata }) {
+      const run = data.runs.find((entry) => entry.id === runId && entry.facilitator_id === userId && entry.learner_id === learnerId && entry.status === 'active')
+      if (!run) return null
+      run.metadata = metadata
+      return { ...run }
+    },
     async updateRun({ runId, updates }) {
       const run = data.runs.find((entry) => entry.id === runId)
       Object.assign(run, updates)
@@ -394,6 +403,45 @@ test('Daily Review with learner-delegated choice waits for a real teacher and re
   const run = await startFollowUpRun({ repository, userId: 'user-1', learnerId: repository.data.learner.id, card, instructionalTeacher: 'webb' })
   assert.equal(run.metadata.instructional_teacher, 'webb')
 })
+test('Daily Review can resume with a changed teacher after an answer is recorded', async () => {
+  const repository = repositoryFor()
+  const cycleKey = 'America/New_York:2026-09-24'
+  const input = {
+    repository, userId: 'user-1', learnerId: repository.data.learner.id,
+    loadLesson: async () => ({ ...lesson, dailyFollowup: [
+      ...lesson.dailyFollowup,
+      { id: 'daily-2', question: 'Which equals two quarters?', choices: ['1/2', '3/4'], correct: 0 },
+    ] }),
+    now: '2026-09-24T20:00:00.000Z',
+    includePrivate: true,
+    dailyReviewCycles: [{
+      review_type: REVIEW_TYPES.DAILY_REVIEW, cycleKey, reviewDate: '2026-09-24', timeZone: 'America/New_York',
+      lessonKeys: ['generated/fractions.json'], lessonCount: 1, completedCount: 1, ready: true,
+    }],
+  }
+  const card = (await buildFollowUpAvailability(input)).cards.find((entry) => entry.review_type === REVIEW_TYPES.DAILY_REVIEW)
+  const run = await startFollowUpRun({ ...input, card })
+  const [first, second] = repository.data.items
+  assert.ok(second, 'two questions are needed to verify an unfinished review')
+  const action = { repository, userId: input.userId, runId: run.id, itemId: first.id, now: input.now }
+  await presentFollowUpItem(action)
+  const result = await respondToFollowUpItem({ ...action, response: '1/2' })
+  assert.equal(result.kind, 'ok')
+  const before = structuredClone(repository.data.events)
+  assert.ok(before.some((event) => event.event_type === 'review_item_result'))
+  repository.data.preferences.push({ review_type: REVIEW_TYPES.DAILY_REVIEW, cycle_key: cycleKey, instructional_teacher: 'webb' })
+  const pending = (await buildFollowUpAvailability(input)).cards.find((entry) => entry.run_id === run.id)
+  assert.equal(pending.instructional_teacher, 'webb')
+  assert.equal(pending.remaining_count, 1)
+  const resumed = await startFollowUpRun({ ...input, card: pending })
+  assert.equal(resumed.id, run.id)
+  assert.equal(resumed.metadata.instructional_teacher, 'webb')
+  const state = await loadFollowUpRunState({ repository, userId: input.userId, runId: run.id })
+  assert.equal(state.currentItem.id, second.id)
+  assert.deepEqual(repository.data.events, before)
+  assert.equal(repository.data.runs.length, 1)
+})
+
 test('Same-day Daily Review starts under its own protocol without changing delayed Daily Follow-Up semantics', async () => {
   const repository = repositoryFor()
   const cycle = {

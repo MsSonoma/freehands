@@ -101,7 +101,7 @@ export default function SyllabusReviewOverlay({
   const canStart = !isHistory && item.review_ready === true && item.review_status !== 'completed'
   const canChooseTeacher = !isHistory
     && allowPreReadyTeacherChange
-    && !['in_progress', 'completed'].includes(item.review_status)
+    && item.review_status !== 'completed'
     && ['daily_review', 'weekly_review'].includes(item.review_type)
     && typeof onTeacherChange === 'function'
   const learnerChooses = !allowPreReadyTeacherChange && teacher === 'learner'
@@ -174,7 +174,7 @@ export default function SyllabusReviewOverlay({
               </dl>
               <section className={styles.detailSection}>
                 <h3>Teacher for this quiz</h3>
-                {item.review_status === 'in_progress' ? (
+                {item.review_status === 'in_progress' && !allowPreReadyTeacherChange && !learnerChooses ? (
                   <p>{reviewTeacherIcon(teacher)} This review will continue with <strong>{reviewTeacherLabel(teacher)}</strong>.</p>
                 ) : allowPreReadyTeacherChange ? (
                   <>
@@ -184,7 +184,7 @@ export default function SyllabusReviewOverlay({
                         {REVIEW_TEACHER_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.icon} {option.label}</option>)}
                       </select>
                     </label>
-                    {teacher === 'learner' && <p>The learner will choose Ms. Sonoma, Mrs. Webb, or Mr. Slate when starting the review.</p>}
+                    {teacher === 'learner' && <p>The learner will choose Ms. Sonoma, Mrs. Webb, or Mr. Slate when starting or resuming the review.</p>}
                   </>
                 ) : learnerChooses ? (
                   canStart ? (

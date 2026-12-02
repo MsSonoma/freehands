@@ -141,6 +141,12 @@ function createRepository({ settings = {}, evidenceEvents = [anchor()] } = {}) {
       data.events.push(created)
       return created
     },
+    async updateActiveReviewTeacher({ userId, learnerId, runId, metadata }) {
+      const run = data.runs.find((entry) => entry.id === runId && entry.facilitator_id === userId && entry.learner_id === learnerId && entry.status === 'active')
+      if (!run) return null
+      run.metadata = metadata
+      return { ...run }
+    },
     async updateRun({ runId, updates }) {
       const run = data.runs.find((entry) => entry.id === runId)
       Object.assign(run, updates)
@@ -260,6 +266,32 @@ test('weekly review teacher preference is available before the run and becomes t
 
   const run = await startFollowUpRun({ repository, userId, learnerId, card: weeklyCard, now })
   assert.equal(run.metadata.instructional_teacher, 'webb')
+})
+
+test('an active review can switch presenters without replacing its questions or evidence', async () => {
+  const repository = createRepository({ settings: { daily_followups_enabled: false } })
+  const input = { repository, userId, learnerId, loadLesson, now, includePrivate: true }
+  const initial = (await buildFollowUpAvailability(input)).cards.find((card) => card.review_type === REVIEW_TYPES.WEEKLY_REVIEW)
+  const run = await startFollowUpRun({ repository, userId, learnerId, card: initial, now })
+  const itemIds = repository.data.items.map((item) => item.id)
+  await presentFollowUpItem({ repository, userId, runId: run.id, itemId: itemIds[0], now })
+  const events = structuredClone(repository.data.events)
+  await repository.upsertReviewTeacherPreference({ userId, learnerId, reviewType: run.review_type, cycleKey: run.cycle_key, instructionalTeacher: 'webb' })
+  let card = (await buildFollowUpAvailability(input)).cards.find((entry) => entry.run_id === run.id)
+  assert.equal(card.instructional_teacher, 'webb')
+  const resumed = await startFollowUpRun({ repository, userId, learnerId, card, now })
+  assert.equal(resumed.id, run.id)
+  assert.equal(resumed.metadata.instructional_teacher, 'webb')
+  assert.equal(resumed.metadata.teacher_changes[0].from, 'slate')
+  assert.deepEqual(repository.data.items.map((item) => item.id), itemIds)
+  assert.deepEqual(repository.data.events, events)
+  await repository.upsertReviewTeacherPreference({ userId, learnerId, reviewType: run.review_type, cycleKey: run.cycle_key, instructionalTeacher: 'learner' })
+  card = (await buildFollowUpAvailability(input)).cards.find((entry) => entry.run_id === run.id)
+  assert.equal(card.instructional_teacher, 'learner')
+  const delegated = await startFollowUpRun({ repository, userId, learnerId, card, instructionalTeacher: 'sonoma', now })
+  assert.equal(delegated.metadata.instructional_teacher, 'sonoma')
+  assert.equal(repository.data.runs.length, 1)
+  assert.deepEqual(repository.data.events, events)
 })
 
 test('a learner-delegated review requires a concrete teacher before its run is created', async () => {

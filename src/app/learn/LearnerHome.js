@@ -179,16 +179,17 @@ function LessonsPageInner(){
   const openFollowUp = async (card, instructionalTeacher = null) => {
     if (!card || followUpStarting) return
     if (['daily_review', 'weekly_review'].includes(card.review_type)
-      && !card.run_id && card.instructional_teacher === 'learner' && !isReviewTeacher(instructionalTeacher)) {
+      && card.instructional_teacher === 'learner' && !isReviewTeacher(instructionalTeacher)) {
       setSelectedSyllabusReview({
         item_type: 'review',
         review_type: card.review_type,
         cycle_key: card.cycle_key,
         title: card.title,
         description: card.subtitle,
-        review_status: 'available',
+        review_status: card.run_id ? 'in_progress' : 'available',
         review_ready: true,
         review_teacher: 'learner',
+        review_run_id: card.run_id || null,
         review_card_id: card.id,
         review_question_count: card.item_count,
       })
@@ -196,7 +197,7 @@ function LessonsPageInner(){
     }
     setFollowUpStarting(card.id)
     try {
-      if (card.run_id) {
+      if (card.run_id && !['daily_review', 'weekly_review'].includes(card.review_type)) {
         router.push(`/session/slate?reviewRunId=${encodeURIComponent(card.run_id)}`)
         return
       }
