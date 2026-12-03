@@ -1418,13 +1418,12 @@ function WebbPageInner() {
     if (playMilestonesRef.current?.[milestone]) return
     const marked = { ...playMilestonesRef.current }
     for (const key of [milestone, ...alsoMark]) marked[key] = true
-    commitPlayMilestones(marked)
     pendingPlayMilestoneRef.current = milestone
-    persistWebbPacing({ playMilestones: marked })
 
     void (async () => {
-      await waitForTTSIdle()
+      const priorSpeechFinished = await waitForTTSIdle(45000)
       if (webbExecutionFencedRef.current || pendingPlayMilestoneRef.current !== milestone) return
+      if (!priorSpeechFinished) skipTTS()
       if (!webbPacingSettings.playTimesEnabled) {
         pendingPlayMilestoneRef.current = null
         return
@@ -1433,8 +1432,9 @@ function WebbPageInner() {
         kind: 'pacing',
         pacingType: 'play-break-intro',
       })
-      await waitForTTSIdle()
+      const announcementFinished = await waitForTTSIdle(30000)
       if (webbExecutionFencedRef.current || pendingPlayMilestoneRef.current !== milestone) return
+      if (!announcementFinished) skipTTS()
       if (!webbPacingSettings.playTimesEnabled) {
         pendingPlayMilestoneRef.current = null
         return
@@ -1469,6 +1469,7 @@ function WebbPageInner() {
       setWebbPlayActivity('')
       setWebbPlayActivityBusy(false)
       commitActivePlayBreak(breakState)
+      commitPlayMilestones(marked)
       emitWebbPacingEvent('play_break_started', `play:${milestone}:started`, {
         metadata: {
           milestone,
@@ -1542,6 +1543,12 @@ function WebbPageInner() {
     commitActivePlayBreak(null)
     persistWebbPacing({ activePlayBreak: null })
     if (current.milestone === 'research-to-writing') {
+      const progress = webbObjectiveProgress(objectives, learningStateRef.current)
+      if (progress.allObjectivesMet && !progress.writingReady) {
+        const history = snapshotRef.current?.chatMessages || chatMessages
+        void completeResearchTurn(history, objectives, { recoverNotes: true })
+        return
+      }
       addMsg('Welcome back! Playtime is over, and now it is time to turn your research notes into writing. Choose Start writing from my research when you are ready.', {
         kind: 'pacing',
         pacingType: 'post-play-transition',
@@ -1795,7 +1802,7 @@ function WebbPageInner() {
     const transitionDue = objectives.length > 0
       && webbPacingSettings.transitionEnabled
       && !playMilestonesRef.current['research-to-writing']
-      && hasAllWritingReadyNotes(objectives, learnerNotesRef.current)
+      && webbObjectiveProgress(objectives, learningStateRef.current).allObjectivesMet
     if (transitionDue) queueWebbPlayBreak('research-to-writing', midpointDue ? ['research-midpoint'] : [])
     else if (midpointDue) queueWebbPlayBreak('research-midpoint')
   }, [learnerProfileLoaded, webbPacingSettings.playTimesEnabled, webbPacingSettings.researchMidpointEnabled, webbPacingSettings.transitionEnabled, phase, writingMode, chatLoading, objectives, understoodObj.length, learnerNotes, activePlayBreak]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -2927,7 +2934,6 @@ function WebbPageInner() {
         && !playMilestonesRef.current?.['research-midpoint']
         && progress.understoodCount >= researchMidpointThreshold
       const transitionPlayDue = progress.allObjectivesMet
-        && progress.writingReady
         && webbPacingSettings.playTimesEnabled
         && webbPacingSettings.transitionEnabled
         && !playMilestonesRef.current?.['research-to-writing']
@@ -3904,10 +3910,12 @@ function WebbPageInner() {
   }
 
   // Returns a Promise that resolves when TTS has finished its current queue
-  function waitForTTSIdle() {
+  function waitForTTSIdle(timeoutMs = Infinity) {
+    const deadline = Date.now() + timeoutMs
     return new Promise(resolve => {
       const check = () => {
-        if (!ttsBusyRef.current && ttsQueueRef.current.length === 0) resolve()
+        if (!ttsBusyRef.current && ttsQueueRef.current.length === 0) resolve(true)
+        else if (Date.now() >= deadline) resolve(false)
         else setTimeout(check, 150)
       }
       setTimeout(check, 400) // give TTS time to actually start before first check

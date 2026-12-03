@@ -628,6 +628,35 @@ test('v4 mastery can succeed while a context-dependent answer is withheld from w
   assert.deepEqual(progress.missingNoteIndices, [0])
 })
 
+test('a later assisted standalone note repairs writing readiness without changing prior comprehension evidence', () => {
+  const objective = 'Explain where a prefix is placed in a word.'
+  const noteText = 'A prefix is a word part placed at the beginning of a word.'
+  const conversation = [
+    teacher(noteText, 'a-instruction'),
+    learner('in the beginning', 'u-demonstrated'),
+    teacher('Write a short note about where the prefix goes.', 'a-capture'),
+    learner(noteText, 'u-note'),
+  ]
+  const prior = { objective, sourceMessageIndex: 1, sourceMessageId: 'u-demonstrated', text: 'in the beginning',
+    accuracy: 'correct', comprehension: 'demonstrated', noteReady: false, sentenceOk: false }
+  const later = { objective, sourceMessageIndex: 3, sourceMessageId: 'u-note', text: noteText,
+    accuracy: 'correct', comprehension: 'not_demonstrated', noteReady: true, sentenceOk: true,
+    reproduction: { kind: 'exact_substring', copied: true }, masteryOutcome: 'unavailable' }
+  const evidence = { objective, comprehension: 'demonstrated', mastery: 'pending', attempts: [prior, later], latestAttempt: later }
+  const result = reconcileWebbObjectiveState([objective], { understoodObj: [0], objectiveEvidence: { 0: evidence } }, conversation)
+  assert.equal(result.learnerNotes[0].text, noteText)
+  assert.equal(result.learnerNotes[0].sourceMessageId, 'u-note')
+  assert.equal(result.learnerNotes[0].assistance, 'mrs-webb-assisted-note-recovery')
+  assert.equal(result.learnerNotes[0].priorComprehensionSourceMessageId, 'u-demonstrated')
+  assert.deepEqual(result.objectiveEvidence[0], evidence)
+  assert.equal(webbObjectiveProgress([objective], result).writingReady, true)
+  const onlyCopy = reconcileWebbObjectiveState([objective], { understoodObj: [], objectiveEvidence: { 0: { ...evidence, comprehension: 'not_demonstrated', attempts: [later] } } }, conversation)
+  assert.deepEqual(onlyCopy.learnerNotes, {})
+  assert.deepEqual(onlyCopy.understoodObj, [])
+  const mismatch = reconcileWebbObjectiveState([objective], { understoodObj: [0], objectiveEvidence: { 0: evidence } }, conversation.slice(0, 3))
+  assert.deepEqual(mismatch.learnerNotes, {})
+})
+
 test('legacy preflight rejects bear-detail and paraphrasing-example notes without erasing mastery', async () => {
   const objectives = [
     'The learner can determine whether a detail directly answers the research question.',

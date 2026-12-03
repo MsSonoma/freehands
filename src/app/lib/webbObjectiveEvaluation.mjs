@@ -1,4 +1,4 @@
-import { createLearnerNote, sourceLearnerMessage } from './webbLearnerEvidence.mjs'
+import { createLearnerNote, sourceLearnerMessage, recoverAssistedWebbNote } from './webbLearnerEvidence.mjs'
 import { classifyWebbLearnerResponseEligibility, classifyWebbObjectiveAttempt } from './webbMasteryModel.mjs'
 import { reconcileWebbObjectiveState } from './webbObjectiveState.mjs'
 
@@ -139,6 +139,10 @@ export async function evaluateWebbObjectives({
         const note = createLearnerNote({ objectiveIndex: index,
           evaluation: { ...evaluation, accuracy: attempt.accuracy, sentenceOk: attempt.sentenceOk, noteReady: evaluation.noteReady }, conversation })
         understood.add(index)
+        if (note) state.learnerNotes[index] = note
+      }
+      if (recoverNotes && understood.has(index) && !state.learnerNotes[index]) {
+        const note = recoverAssistedWebbNote({ objectiveIndex: index, objective: objectives[index], attempts: classification.attempts, conversation })
         if (note) state.learnerNotes[index] = note
       }
     }

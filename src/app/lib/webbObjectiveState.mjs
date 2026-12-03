@@ -1,4 +1,4 @@
-import { isSourceVerifiedNote, learnerMessageIndex, noteFromQualifiedAttempt } from './webbLearnerEvidence.mjs'
+import { isSourceVerifiedNote, learnerMessageIndex, noteFromQualifiedAttempt, recoverAssistedWebbNote } from './webbLearnerEvidence.mjs'
 import { isWritingReadyNote, hasAllWritingReadyNotes } from './webbWritingFlow.mjs'
 
 export function emptyWebbObjectiveState() {
@@ -29,6 +29,10 @@ export function reconcileWebbObjectiveState(objectives = [], state = {}, convers
       covered.add(index)
       if (!isWritingReadyNote(learnerNotes[index])) learnerNotes[index] = note
       break
+    }
+    if (understood.has(index) && !isWritingReadyNote(learnerNotes[index])) {
+      const recovered = recoverAssistedWebbNote({ objectiveIndex: index, objective, attempts, conversation })
+      if (recovered) learnerNotes[index] = recovered
     }
     // Existing source-verified notes from older snapshots retain their meaning.
     if (isWritingReadyNote(learnerNotes[index])) understood.add(index)

@@ -1,4 +1,4 @@
-﻿import { NextResponse } from 'next/server.js'
+import { NextResponse } from 'next/server.js'
 import { normalizeLessonKey } from '../../lib/lessonKeyNormalization.js'
 import { getSyllabusRequestContext } from '../../lib/syllabus/request.server.mjs'
 import { createSyllabusRepository } from '../../lib/syllabus/supabaseRepository.server.mjs'
@@ -52,6 +52,7 @@ function cleanLearnerNotes(notes = {}, objectiveCount = 0) {
       } : {}),
       accuracy: note.accuracy === 'correct' ? 'correct' : null,
       noteReady: note.noteReady !== false,
+      ...(note.assistance === 'mrs-webb-assisted-note-recovery' ? { assistance: note.assistance, priorComprehensionSourceMessageId: note.priorComprehensionSourceMessageId || null } : {}),
       provenance: 'learner-message',
     }
   }

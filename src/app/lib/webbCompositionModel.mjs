@@ -325,6 +325,7 @@ export function compositionResearchSnapshot(objectives = [], learnerNotes = {}) 
         sourceMessageId: note.sourceMessageId || null,
         sourceMessageCreatedAt: note.sourceMessageCreatedAt || null,
         noteReady: note.noteReady !== false,
+        ...(note.assistance === 'mrs-webb-assisted-note-recovery' ? { assistance: note.assistance, priorComprehensionSourceMessageId: note.priorComprehensionSourceMessageId || null } : {}),
         ...(clean(note.objectivePrompt) ? {
           objectivePrompt: clean(note.objectivePrompt),
           objectivePromptSourceMessageIndex: Number.isInteger(note.objectivePromptSourceMessageIndex) ? note.objectivePromptSourceMessageIndex : null,
@@ -354,6 +355,7 @@ export function compositionSlotSource(slot, objectives = [], learnerNotes = {}) 
         text: clean(note.text),
         sourceMessageId: note.sourceMessageId || null,
         sourceMessageCreatedAt: note.sourceMessageCreatedAt || null,
+        ...(note.assistance === 'mrs-webb-assisted-note-recovery' ? { assistance: note.assistance, priorComprehensionSourceMessageId: note.priorComprehensionSourceMessageId || null } : {}),
         ...(clean(note.objectivePrompt) ? {
           objectivePrompt: clean(note.objectivePrompt),
           objectivePromptSourceMessageIndex: Number.isInteger(note.objectivePromptSourceMessageIndex) ? note.objectivePromptSourceMessageIndex : null,

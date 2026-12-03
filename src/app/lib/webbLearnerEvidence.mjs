@@ -79,12 +79,8 @@ export function createLearnerNote({ objectiveIndex, evaluation, conversation, ca
   }
 }
 
-/** Recover only an already-qualified attempt whose exact original words exist. */
-export function noteFromQualifiedAttempt({ objectiveIndex, objective, attempt, conversation }) {
-  if (attempt?.accuracy !== 'correct' || attempt.comprehension !== 'demonstrated'
-    || attempt.noteReady === false
-    || (attempt.reproduction && attempt.evidenceKind !== 'fixed_fact')
-    || attempt.answerRequested || attempt.objective !== objective) return null
+function verifiedAttemptSource(attempt, conversation) {
+  if (!attempt) return null
   let index = learnerMessageIndex(attempt.sourceMessageIndex)
   if (attempt.sourceMessageId) {
     const matches = (conversation || []).map((message, i) => ({ message, i }))
@@ -93,12 +89,54 @@ export function noteFromQualifiedAttempt({ objectiveIndex, objective, attempt, c
     index = matches[0].i
   }
   const source = sourceLearnerMessage(conversation, index)
-  if (!source || source.text !== attempt.text) return null
+  return source && source.text === attempt.text ? source : null
+}
+
+/** Recover only an already-qualified attempt whose exact original words exist. */
+export function noteFromQualifiedAttempt({ objectiveIndex, objective, attempt, conversation }) {
+  if (attempt?.accuracy !== 'correct' || attempt.comprehension !== 'demonstrated'
+    || attempt.noteReady === false
+    || (attempt.reproduction && attempt.evidenceKind !== 'fixed_fact')
+    || attempt.answerRequested || attempt.objective !== objective) return null
+  const source = verifiedAttemptSource(attempt, conversation)
+  if (!source) return null
   return createLearnerNote({
     objectiveIndex, conversation,
-    evaluation: { accuracy: 'correct', sentenceOk: attempt.sentenceOk, noteReady: attempt.noteReady !== false, sourceMessageIndex: index },
+    evaluation: { accuracy: 'correct', sentenceOk: attempt.sentenceOk, noteReady: attempt.noteReady !== false, sourceMessageIndex: source.index },
     capturedAt: attempt.occurredAt,
   })
+}
+
+/** Recover an assisted writing reference only after separately demonstrated comprehension.
+ * This does not change the assessment, learner's words, or independent mastery.
+ */
+export function recoverAssistedWebbNote({ objectiveIndex, objective, attempts = [], conversation = [] }) {
+  const demonstrated = attempts.filter(attempt => attempt?.objective === objective
+    && attempt.accuracy === 'correct' && attempt.comprehension === 'demonstrated'
+    && (!attempt.reproduction || attempt.evidenceKind === 'fixed_fact')
+    && !attempt.answerRequested && !attempt.ineligibleResponse)
+    .map(attempt => verifiedAttemptSource(attempt, conversation)).filter(Boolean)
+  if (!demonstrated.length) return null
+  for (const attempt of attempts) {
+    if (attempt?.objective !== objective || attempt.accuracy !== 'correct'
+      || !attempt.reproduction || attempt.noteReady !== true || attempt.sentenceOk !== true
+      || attempt.answerRequested || attempt.ineligibleResponse) continue
+    const source = verifiedAttemptSource(attempt, conversation)
+    const prior = source && demonstrated.find(item => item.index < source.index)
+    if (!prior) continue
+    const note = createLearnerNote({
+      objectiveIndex, conversation,
+      evaluation: { accuracy: 'correct', noteReady: true, sentenceOk: true, sourceMessageIndex: source.index },
+      capturedAt: attempt.occurredAt,
+    })
+    if (note) return {
+      ...note,
+      assistance: 'mrs-webb-assisted-note-recovery',
+      priorComprehensionSourceMessageIndex: prior.index,
+      priorComprehensionSourceMessageId: prior.message.id || null,
+    }
+  }
+  return null
 }
 
 export function isSourceVerifiedNote(note, conversation, objectiveIndex) {

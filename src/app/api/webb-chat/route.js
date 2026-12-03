@@ -76,6 +76,15 @@ function buildSystem(lesson, media, remainingObjectives, assessmentPush = false,
     return lines.filter(Boolean).join('\n')
   }
 
+  if (allObjectivesMet && deferTransitionForPlay) {
+    lines.push(
+      'The research goals are complete, but the application is about to run a timed play break before the writing phase.',
+      'Warmly acknowledge the learner\'s work in 1-2 short sentences. Do not mention writing, the next phase, the Start writing button, or what comes after the break.',
+      'Do not announce the play break yourself. The application will immediately give the learner the dedicated playtime announcement after you finish speaking.',
+    )
+    return lines.filter(Boolean).join('\n')
+  }
+
   if (allObjectivesMet && writingReady === false && String(noteCaptureObjective || '').trim()) {
     const noteUnit = noteCaptureBodyUnit && typeof noteCaptureBodyUnit === 'object' ? noteCaptureBodyUnit : {}
     lines.push(
@@ -117,14 +126,6 @@ function buildSystem(lesson, media, remainingObjectives, assessmentPush = false,
   lines.push('For names, titles, dates and other fixed facts, do not demand different wording as proof. Correctly identifying the fact is sufficient for that factual task. Use the application completion state; do not invent an additional explanation requirement.')
   if (allObjectivesMet && writingReady === false) {
     lines.push('All comprehension goals are complete, but a saved note needs recovery. Acknowledge that the learner already answered. Do not ask for the fact again and do not say the writing button is available yet.')
-    return lines.filter(Boolean).join('\n')
-  }
-  if (allObjectivesMet && deferTransitionForPlay) {
-    lines.push(
-      'The research goals are complete, but the application is about to run a timed play break before the writing phase.',
-      'Warmly acknowledge the learner\'s work in 1-2 short sentences. Do not mention writing, the next phase, the Start writing button, or what comes after the break.',
-      'Do not announce the play break yourself. The application will immediately give the learner the dedicated playtime announcement after you finish speaking.',
-    )
     return lines.filter(Boolean).join('\n')
   }
   if (allObjectivesMet) {

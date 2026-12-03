@@ -76,6 +76,24 @@ test('research-to-writing play break owns the transition sequence', () => {
 })
 
 
+test('earned research play is independent of note readiness and persists only on activation', () => {
+  const foreground = page.slice(page.indexOf('const transitionPlayDue ='), page.indexOf('const collapseResearchMidpointIntoTransition ='))
+  assert.match(foreground, /progress\.allObjectivesMet/)
+  assert.doesNotMatch(foreground, /writingReady/)
+  const effect = page.slice(page.indexOf('const transitionDue = objectives.length'), page.indexOf("else if (midpointDue) queueWebbPlayBreak"))
+  assert.match(effect, /webbObjectiveProgress\(objectives, learningStateRef\.current\)\.allObjectivesMet/)
+  assert.doesNotMatch(effect, /hasAllWritingReadyNotes/)
+  const start = page.indexOf('function queueWebbPlayBreak')
+  const end = page.indexOf('async function resumeResearchAfterPlay', start)
+  const queue = page.slice(start, end)
+  assert.ok(queue.indexOf('commitPlayMilestones(marked)') > queue.indexOf('commitActivePlayBreak(breakState)'))
+  assert.doesNotMatch(queue.slice(0, queue.indexOf('commitActivePlayBreak(breakState)')), /persistWebbPacing\(\{ playMilestones/)
+  assert.match(queue, /waitForTTSIdle\(45000\)/)
+  assert.match(queue, /waitForTTSIdle\(30000\)/)
+  assert.ok(webbChatRoute.indexOf('if (allObjectivesMet && deferTransitionForPlay)') < webbChatRoute.indexOf('if (allObjectivesMet && writingReady === false'))
+  assert.match(page, /progress\.allObjectivesMet && !progress\.writingReady[\s\S]*?completeResearchTurn\(history, objectives, \{ recoverNotes: true \}\)/)
+})
+
 test('new Mrs. Webb speech replaces stale queued and playing speech', () => {
   assert.match(page, /ttsQueueRef\.current = \[t\]/)
   assert.match(page, /currentAudio\.pause\(\)/)
