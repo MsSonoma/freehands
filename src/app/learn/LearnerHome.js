@@ -7,7 +7,7 @@ import { getMedalsForLearner, emojiForTier } from '@/app/lib/medalsClient'
 import { ensurePinAllowed, requestFacilitatorPinException } from '@/app/lib/pinGate'
 import LoadingProgress from '@/components/LoadingProgress'
 import GoldenKeyCounter from '@/app/learn/GoldenKeyCounter'
-import { getActiveLessonSession } from '@/app/lib/sessionTracking'
+import { normalizeLessonKey } from '@/app/lib/lessonKeyNormalization.js'
 import { applyGoldenKeyToLesson } from '@/app/lib/goldenKeyClient'
 import { useLessonHistory } from '@/app/hooks/useLessonHistory'
 import LessonHistoryModal from '@/app/components/LessonHistoryModal'
@@ -31,6 +31,7 @@ import { instructionalTeacherForOccurrence } from '@/app/lib/syllabus/occurrence
 import { REVIEW_TEACHER_IDS, REVIEW_TEACHERS, isReviewTeacher, normalizeReviewTeacherSelection, reviewTeacherIcon, reviewTeacherLabel, reviewTeacherSelectionIcon, reviewTeacherSelectionLabel } from '@/app/lib/reviewTeacher.js'
 import { bindSnapshotsToSyllabusOccurrences, selectSnapshotForRestore, snapshotCandidateLessons, snapshotHasMeaningfulProgress } from '@/app/learn/snapshotProgress.mjs'
 import { resolveLearnerSyllabusPresentation } from '@/app/lib/syllabus/learnerPresentation.mjs'
+import { beginSyllabusRead, finishSyllabusRead, loadLearnerSyllabus, omitStaleLessonKeys } from './syllabusRead.mjs'
 
 const LESSONS_TUTORIAL_STEPS = [
   {
@@ -99,10 +100,11 @@ function LessonsPageInner(){
   const [learnerName, setLearnerName] = useState(null)
   const [learnerId, setLearnerId] = useState(null)
   const [planTier, setPlanTier] = useState('free')
-  const [syllabusPayload, setSyllabusPayload] = useState(null)
-  const [syllabusStatus, setSyllabusStatus] = useState('idle')
-  const [syllabusDecisionLearnerId, setSyllabusDecisionLearnerId] = useState('')
-  const [syllabusError, setSyllabusError] = useState('')
+  const [syllabusRead, setSyllabusRead] = useState({ learnerId: '', status: 'idle', payload: null, error: '' })
+  const syllabusDecisionLearnerId = syllabusRead.learnerId
+  const syllabusStatus = syllabusRead.learnerId === learnerId ? syllabusRead.status : 'idle'
+  const syllabusPayload = syllabusRead.learnerId === learnerId ? syllabusRead.payload : null
+  const syllabusError = syllabusRead.learnerId === learnerId ? syllabusRead.error : ''
   const [syllabusLaunchError, setSyllabusLaunchError] = useState('')
   const [todaysCount, setTodaysCount] = useState(0)
   const [sessionLoading, setSessionLoading] = useState(false)
@@ -114,7 +116,6 @@ function LessonsPageInner(){
   const [saving, setSaving] = useState(false)
   const [lessonSnapshots, setLessonSnapshots] = useState({}) // { 'subject/lesson_file': true } - lessons with saved snapshots
   const [syllabusSnapshotOccurrences, setSyllabusSnapshotOccurrences] = useState({})
-  const [sessionGateReady, setSessionGateReady] = useState(false)
   const [showHistoryModal, setShowHistoryModal] = useState(false)
   const [showGoldenKeyToast, setShowGoldenKeyToast] = useState(false) // Show golden key earned notification
   // null = unknown (still loading learner settings); true/false = loaded value
@@ -275,57 +276,35 @@ function LessonsPageInner(){
   }, [])
 
   useEffect(() => {
-    if (!learnerId) {
-      setSyllabusPayload(null)
-      setSyllabusStatus('idle')
-      setSyllabusDecisionLearnerId('')
-      setSyllabusError('')
-      return
-    }
-    if (isDemoLearnerId(learnerId)) {
-      setSyllabusPayload(null)
-      setSyllabusStatus('ready')
-      setSyllabusDecisionLearnerId(learnerId)
-      setSyllabusError('')
+    if (!learnerId || isDemoLearnerId(learnerId)) {
+      setSyllabusRead({ learnerId: learnerId || '', status: learnerId ? 'ready' : 'idle', payload: null, error: '' })
       return
     }
     let cancelled = false
-    setSyllabusStatus('loading')
-    setSyllabusDecisionLearnerId('')
-    setSyllabusError('')
-    ;(async () => {
-      try {
-        const supabase = getSupabaseClient()
-        const { data: { session } } = await supabase.auth.getSession()
-        if (!session?.access_token) throw new Error('Syllabus access is unavailable in this session')
-        const response = await fetch(`/api/syllabus?learnerId=${encodeURIComponent(learnerId)}`, {
-          cache: 'no-store',
-          headers: { Authorization: `Bearer ${session.access_token}` },
-        })
-        const json = await response.json()
-        if (!response.ok) throw new Error(json.error || 'Could not load the Syllabus')
-        if (!cancelled) setSyllabusPayload(json)
-      } catch (cause) {
-        if (!cancelled) {
-          setSyllabusPayload(null)
-          setSyllabusError(cause.message || 'Could not load the Syllabus')
-        }
-      } finally {
-        if (!cancelled) {
-          setSyllabusDecisionLearnerId(learnerId)
-          setSyllabusStatus('ready')
-        }
-      }
-    })()
-    return () => { cancelled = true }
+    const controller = new AbortController()
+    setSyllabusRead((current) => beginSyllabusRead(current, learnerId))
+    loadLearnerSyllabus({
+      learnerId,
+      getSession: () => getSupabaseClient()?.auth.getSession(),
+      signal: controller.signal,
+    }).then((payload) => {
+      if (!cancelled) setSyllabusRead((current) => finishSyllabusRead(current, learnerId, { payload }))
+    }).catch((cause) => {
+      if (!cancelled) setSyllabusRead((current) => finishSyllabusRead(current, learnerId, { error: cause?.message || 'Could not load the Syllabus', discardPayload: [401, 403].includes(cause?.status) }))
+    })
+    return () => { cancelled = true; controller.abort() }
   }, [learnerId, refreshTrigger])
 
   // Revalidate the Syllabus when returning from a completed lesson or another tab.
   // Daily Review readiness is a server projection, not cached browser progress.
   useEffect(() => {
     if (!learnerId) return
+    let lastReturn = 0
     const onReturn = () => {
-      if (document.visibilityState !== 'hidden') setRefreshTrigger((current) => current + 1)
+      const now = Date.now()
+      if (document.visibilityState === 'hidden' || now - lastReturn < 1000) return
+      lastReturn = now
+      setRefreshTrigger((current) => current + 1)
     }
     window.addEventListener('focus', onReturn)
     document.addEventListener('visibilitychange', onReturn)
@@ -441,34 +420,6 @@ function LessonsPageInner(){
   }, [])
 
   useEffect(() => {
-    let cancelled = false
-
-    if (!learnerId || learnerId === 'demo') {
-      setSessionGateReady(true)
-      return () => { cancelled = true }
-    }
-
-    setSessionGateReady(false)
-
-    ;(async () => {
-      try {
-        // Just check for active session without PIN requirement
-        // The lessons page should be freely accessible
-        const active = await getActiveLessonSession(learnerId)
-        if (cancelled) return
-        // No PIN gate here - let learners view lessons freely
-        if (!cancelled) setSessionGateReady(true)
-      } catch (err) {
-        if (!cancelled) setSessionGateReady(true)
-      }
-    })()
-
-    return () => {
-      cancelled = true
-    }
-  }, [learnerId, refreshTrigger, router])
-
-  useEffect(() => {
     (async () => {
       try {
         if (!learnerId) {
@@ -563,7 +514,6 @@ function LessonsPageInner(){
   }, [learnerId, lessonHistoryLastCompleted, lessonHistoryInProgress, syllabusPayload, allLessons, allGeneratedLessons])
 
   useEffect(() => {
-    if (!sessionGateReady) return
 
     let cancelled = false
     ;(async () => {
@@ -596,22 +546,14 @@ function LessonsPageInner(){
 
           if (res.ok) {
             const {
-              lessons,
-              scheduledKeys: serverScheduledKeys,
-              rawSchedule: serverRawSchedule,
-              approvedKeys: serverApprovedKeys,
+              lessons = [],
               staleApprovedKeys,
               staleScheduledKeys
             } = await res.json()
-            let cleanupTriggered = false
-            if (Array.isArray(staleApprovedKeys) && staleApprovedKeys.length > 0) {
-              cleanupTriggered = true
-            }
-            if (Array.isArray(staleScheduledKeys) && staleScheduledKeys.length > 0) {
-              cleanupTriggered = true
-            }
-            if (cleanupTriggered) {
-              setRefreshTrigger(prev => prev + 1)
+            // Library cleanup must never invalidate a pending Syllabus read.
+            if (!cancelled) {
+              setAvailableLessons((current) => omitStaleLessonKeys(current, staleApprovedKeys, normalizeLessonKey))
+              setScheduledLessons((current) => omitStaleLessonKeys(current, staleScheduledKeys, normalizeLessonKey))
             }
 
             // Group by subject
@@ -631,7 +573,7 @@ function LessonsPageInner(){
       }
     })()
     return () => { cancelled = true }
-  }, [learnerId, sessionGateReady, availableLessons, scheduledLessons])
+  }, [learnerId, availableLessons, scheduledLessons])
 
   useEffect(() => {
     if (!learnerId) {
@@ -713,7 +655,7 @@ function LessonsPageInner(){
       if (!cancelled) setLoading(false)
     })()
     return () => { cancelled = true }
-  }, [learnerId, refreshTrigger, sessionGateReady])
+  }, [learnerId, refreshTrigger])
 
   async function openLesson(subject, fileBaseName, syllabusOccurrence = null){
     const ent = featuresForTier(planTier)
@@ -1052,7 +994,6 @@ function LessonsPageInner(){
 
   // Check for existing snapshots from server - must use lesson.id not filename
   useEffect(() => {
-    if (!sessionGateReady) return
     if (!learnerId || lessonsLoading) return
 
     // Wait for lessons to be loaded with their IDs
@@ -1132,7 +1073,7 @@ function LessonsPageInner(){
     })()
 
     return () => { cancelled = true }
-  }, [learnerId, snapshotLessons, lessonHistorySessions, syllabusModel.timeline_items, lessonsLoading, sessionGateReady])
+  }, [learnerId, snapshotLessons, lessonHistorySessions, syllabusModel.timeline_items, lessonsLoading])
 
   const learnerSwitcher = (
     <div data-learner-switcher style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14, color: '#655d54', fontSize: 14 }}>
@@ -1146,28 +1087,6 @@ function LessonsPageInner(){
       </button>
     </div>
   )
-
-  if (!sessionGateReady) {
-    return (
-      <main style={{ padding:24, maxWidth:980, margin:'0 auto' }}>
-        {learnerSwitcher}
-        {syllabusPresentation.showOpening
-          ? <div style={{ minHeight: 220, display: 'grid', placeItems: 'center', border: '1px solid #ded8cb', background: '#fffdf8', color: '#6b7280' }}>Opening your Syllabus…</div>
-          : <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', minHeight:'320px', gap:12, marginTop:32 }}>
-              <div style={{
-                width:48,
-                height:48,
-                border:'4px solid #e5e7eb',
-                borderTop:'4px solid #111',
-                borderRadius:'50%',
-                animation:'spin 1s linear infinite'
-              }}></div>
-              <p style={{ color:'#6b7280', fontSize:15, textAlign:'center' }}>Hang tight—enter the facilitator PIN to unlock lessons.</p>
-              <style>{`@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }`}</style>
-            </div>}
-      </main>
-    )
-  }
 
   return (
     <main style={{ padding: '16px 12px', maxWidth: 1100, margin: '0 auto' }}>
@@ -1259,7 +1178,10 @@ function LessonsPageInner(){
             <p style={{ margin: 0, maxWidth: 680, color: '#655d54', lineHeight: 1.6 }}>{syllabusError ? 'The existing lesson library remains available below.' : 'You can keep using the lesson library below. When your facilitator activates a Syllabus, this page will open centered on NOW.'}</p>
           </div>
         )}
-        {syllabusPresentation.showFallbackMessage && syllabusError && <p role="status" style={{ margin: '8px 0 0', color: '#7c5f25', fontSize: 13 }}>The Syllabus could not be opened, so the existing lesson library remains available. {syllabusError}</p>}
+        {syllabusError && <div role="status" style={{ margin: '8px 0 0', color: '#7c5f25', fontSize: 13 }}>
+          {syllabusPresentation.showActiveSyllabus ? 'The latest Syllabus could not be refreshed.' : 'The Syllabus could not be opened, so the existing lesson library remains available.'} {syllabusError}
+          <button type="button" onClick={() => setRefreshTrigger((current) => current + 1)} style={{ marginLeft: 8 }}>Retry</button>
+        </div>}
         {syllabusLaunchError && <p role="alert" style={{ margin: '8px 0 0', color: '#991b1b', fontSize: 13 }}>{syllabusLaunchError}</p>}
       </section>
 
