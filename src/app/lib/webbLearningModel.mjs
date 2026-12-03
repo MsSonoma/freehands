@@ -242,9 +242,18 @@ function inferPendingWritingReview(snapshot, objectiveIndex) {
 
   const history = Array.isArray(snapshot?.chatMessages) ? snapshot.chatMessages : []
   const last = history.at(-1)
-  if (last?.role !== 'user' || !String(last.content || '').trim()) return null
-  if (writingAttemptRecorded(snapshot, objectiveIndex, last)) return null
-  return { objectiveIndex, text: String(last.content).trim(), message: last }
+  // Old evaluator failures saved the draft but cleared the pending review.
+  // Recover the original submission rather than asking for a new one.
+  const candidate = last?.role === 'assistant'
+    && last.kind === 'writing'
+    && last.content === 'I could not review that sentence just yet. Your words are still here, so please try submitting it again.'
+    ? history.at(-2)
+    : last
+  if (candidate?.role !== 'user' || !String(candidate.content || '').trim()) return null
+  if (candidate !== last && (candidate.kind !== 'writing-attempt'
+    || String(snapshot?.writingDraft || '').trim() !== String(candidate.content).trim())) return null
+  if (writingAttemptRecorded(snapshot, objectiveIndex, candidate)) return null
+  return { objectiveIndex, text: String(candidate.content).trim(), message: candidate }
 }
 
 /**

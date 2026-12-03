@@ -379,7 +379,7 @@ async function checkWriting(apiKey, input, callModel = null) {
     "A simple child-written sentence can be excellent. Do not require a transition word, polished grammar, adult style, or new factual content beyond the saved notes.",
     "Never reward a sentence merely because it is a good example of the writing skill being studied. Judge whether it belongs in THIS essay and performs THIS role.",
     "Research notes are the learner-authored content boundary for body thoughts. A noteContext label identifies the goal of a correct contextual learner response; interpret that response in context, without requiring it to have been a standalone sentence or treating the label as a separate writing task. The private focus defines the writing purpose, not extra material to demand. Never rewrite, correct, complete, or suggest learner wording.",
-    "Reply exactly CONCEPT_FIT|SENTENCE_OK|SLOT_FIT|ADDS_NEW_INFORMATION|PARAGRAPH_FIT where CONCEPT_FIT is correct, partial, or incorrect and all other fields are yes or no.",
+    'Return only a JSON object with exactly these keys: {"conceptFit":"correct","sentenceOk":true,"slotFit":true,"addsNewInformation":false,"paragraphFit":true}. conceptFit must be correct, partial, or incorrect; the remaining four fields must be JSON booleans. Do not include explanations or formatting.',
   ].join(' ')
   const user = JSON.stringify({
     instructional_context: input?.lesson || {},
@@ -390,23 +390,41 @@ async function checkWriting(apiKey, input, callModel = null) {
     prior_accepted_learner_sentences: priorSentences,
     learner_proposed_sentence: String(input?.text || ''),
   })
-  const invoke = callModel || ((systemPrompt, userPrompt, maxTokens, temperature) => callGPT(apiKey, systemPrompt, userPrompt, maxTokens, temperature))
-  const raw = await invoke(system, user, 40, 0)
-  const [conceptRaw, sentenceRaw, slotRaw, addsRaw, paragraphRaw] = String(raw || '').split('|')
-  const accuracy = String(conceptRaw || '').trim().toLowerCase()
-  const sentence = String(sentenceRaw || '').trim().toLowerCase()
-  const slotFitRaw = String(slotRaw || '').trim().toLowerCase()
-  const addsRawValue = String(addsRaw || '').trim().toLowerCase()
-  const paragraphRawValue = String(paragraphRaw || '').trim().toLowerCase()
-  if (!['correct', 'partial', 'incorrect'].includes(accuracy)
-    || !['yes', 'no'].includes(sentence)
-    || !['yes', 'no'].includes(slotFitRaw)
-    || !['yes', 'no'].includes(addsRawValue)
-    || !['yes', 'no'].includes(paragraphRawValue)) throw new Error('Writing evaluator returned an invalid result')
-  const sentenceOk = sentence === 'yes' && !hasMultipleWritingSentences(input?.text)
-  const slotFit = slotFitRaw === 'yes' && !hasIncompatibleEssayPositionCue(input?.text, role)
-  const addsNewInformation = addsRawValue === 'yes' && !duplicate
-  const paragraphFit = paragraphRawValue === 'yes'
+  const invoke = callModel || ((...args) => callGPT(apiKey, ...args))
+  const parse = raw => {
+    const value = String(raw || '').trim()
+    let judgment
+    try {
+      judgment = JSON.parse(value)
+    } catch {
+      // Accept only a complete, unambiguous legacy judgment during migration.
+      const fields = value.split('|').map(field => field.trim().toLowerCase())
+      if (fields.length === 5 && fields.slice(1).every(field => ['yes', 'no'].includes(field))) {
+        judgment = { conceptFit: fields[0], sentenceOk: fields[1] === 'yes', slotFit: fields[2] === 'yes', addsNewInformation: fields[3] === 'yes', paragraphFit: fields[4] === 'yes' }
+      }
+    }
+    if (!judgment || !['correct', 'partial', 'incorrect'].includes(judgment.conceptFit)
+      || !['sentenceOk', 'slotFit', 'addsNewInformation', 'paragraphFit'].every(key => typeof judgment[key] === 'boolean')) {
+      throw new Error('Writing evaluator returned an invalid result')
+    }
+    return judgment
+  }
+  const deadline = Date.now() + 48_000
+  let judgment
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const prompt = attempt === 0 ? system : system + ' Return all five required JSON fields, with no other text.'
+      judgment = parse(await invoke(prompt, user, 256, 0, { type: 'json_object' }, attempt === 0 ? Math.min(deadline, Date.now() + 24_000) : deadline))
+      break
+    } catch (error) {
+      if (attempt === 1 || Date.now() + 1000 >= deadline) throw error
+    }
+  }
+  const accuracy = judgment.conceptFit
+  const sentenceOk = judgment.sentenceOk && !hasMultipleWritingSentences(input?.text)
+  const slotFit = judgment.slotFit && !hasIncompatibleEssayPositionCue(input?.text, role)
+  const addsNewInformation = judgment.addsNewInformation && !duplicate
+  const paragraphFit = judgment.paragraphFit
   // Novelty is only diagnostic. Prevent count-driven demands for new evidence.
   const positionFit = slotFit && paragraphFit
   return {

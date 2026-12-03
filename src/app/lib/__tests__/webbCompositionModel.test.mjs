@@ -256,6 +256,44 @@ test('writing evaluation records near-repetition without making novelty a reject
   assert.equal(result.duplicateOfIndex, 1)
 })
 
+test('writing evaluator retries an invalid response in JSON mode without changing the sentence', async () => {
+  const calls = []
+  const response = await POST(new Request('http://localhost/api/webb-objectives', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'check-writing', slot: PLAN.slots[0], controllingIdea: PLAN.controllingIdea,
+      text: 'Historical evidence helps us understand the past.', lesson: { title: 'Historical evidence' } }),
+  }), { apiKey: 'offline-test', callModel: async (system, user, tokens, temperature, format, deadline) => {
+    calls.push({ system, user, tokens, format, deadline })
+    return calls.length === 1
+      ? '{"conceptFit":"correct","sentenceOk":true}'
+      : '{"conceptFit":"correct","sentenceOk":true,"slotFit":true,"addsNewInformation":false,"paragraphFit":true}'
+  } })
+  assert.equal(response.status, 200)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].user, calls[1].user)
+  for (const call of calls) {
+    assert.deepEqual(call.format, { type: 'json_object' })
+    assert.ok(call.tokens >= 256)
+    assert.ok(Number.isFinite(call.deadline))
+  }
+  const result = await response.json()
+  assert.equal(result.positionFit, true)
+  assert.equal(result.addsNewInformation, false)
+})
+
+test('writing evaluator never passes an incomplete or ambiguous judgment', async () => {
+  let calls = 0
+  const response = await POST(new Request('http://localhost/api/webb-objectives', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'check-writing', slot: PLAN.slots[0], text: 'Historical evidence helps us.' }),
+  }), { apiKey: 'offline-test', callModel: async () => {
+    calls++
+    return '{"conceptFit":"correct","sentenceOk":"false","slotFit":true,"addsNewInformation":false,"paragraphFit":true}'
+  } })
+  assert.equal(response.status, 500)
+  assert.equal(calls, 2)
+})
+
 test('conclusion position fit does not require new factual information', async () => {
   const response = await POST(new Request('http://localhost/api/webb-objectives', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },

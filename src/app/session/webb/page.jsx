@@ -898,7 +898,7 @@ function WebbPageInner() {
   submitWritingAttemptRef.current = submitWritingAttempt
   useEffect(() => {
     const pending = pendingWritingReviewRef.current
-    if (!pending || writingResumeReplayRef.current || webbExecutionFencedRef.current) return
+    if (!pending || pending.retryRequired || writingResumeReplayRef.current || webbExecutionFencedRef.current) return
     if (offerResume || phase !== PHASE.CHATTING || !writingMode || writingEvaluating || chatLoading || checkError || storageError) return
     if (pending.objectiveIndex !== writingIndex || writingSubphase === WEBB_WRITING_SUBPHASES.COMMITTED) return
     if (!hasAllWritingReadyNotes(objectives, learnerNotesRef.current)) return
@@ -2776,18 +2776,21 @@ function WebbPageInner() {
     const priorSentences = Array.from({ length: slotIndex }, (_, index) => acceptedSentences?.[index]?.text)
       .map(value => String(value || '').trim()).filter(Boolean)
 
-    const lastMessage = chatMessages.at(-1)
-    const reusingSavedMessage = reuseMessage?.role === 'user' && lastMessage?.role === 'user'
-      && ((reuseMessage.id && lastMessage.id === reuseMessage.id) || String(lastMessage.content || '').trim() === trimmed)
-    const userMsg = reusingSavedMessage ? lastMessage : {
+    const savedReview = pendingWritingReviewRef.current
+    const retryMessage = reuseMessage || (savedReview?.objectiveIndex === slotIndex && savedReview.text === trimmed ? savedReview.message : null)
+    const savedMessage = retryMessage?.role === 'user' && String(retryMessage.content || '').trim() === trimmed
+      ? [...chatMessages].reverse().find(message => message.role === 'user'
+        && (retryMessage.id ? message.id === retryMessage.id : message === chatMessages.at(-1))
+        && String(message.content || '').trim() === trimmed)
+      : null
+    const reusingSavedMessage = !!savedMessage
+    const userMsg = reusingSavedMessage ? savedMessage : {
       role: 'user', content: trimmed,
       id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `webb-${Date.now()}`,
       createdAt: new Date().toISOString(), kind: 'writing-attempt',
     }
     const nextHistory = reusingSavedMessage ? chatMessages : [...chatMessages, userMsg]
-    const transcriptAlreadyHasMessage = reusingSavedMessage
-      && transcript.at(-1)?.role === 'user' && String(transcript.at(-1)?.text || '').trim() === trimmed
-    if (!transcriptAlreadyHasMessage) addStudentLine(trimmed)
+    if (!reusingSavedMessage) addStudentLine(trimmed)
     if (!reusingSavedMessage) setChatMessages(nextHistory)
 
     const pendingWritingReview = { objectiveIndex: slotIndex, slotIndex, text: trimmed, message: userMsg }
@@ -2906,15 +2909,16 @@ function WebbPageInner() {
       }
     } catch {
       if (run !== runGenerationRef.current || webbExecutionFencedRef.current) return
-      pendingWritingReviewRef.current = null
-      const reply = 'I could not review that sentence just yet. Your words are still here, so please try submitting it again.'
+      const failedReview = { ...pendingWritingReview, retryRequired: true }
+      pendingWritingReviewRef.current = failedReview
+      const reply = 'Your sentence is saved. I had a problem checking it. You do not need to change it; you can try the check again.'
       const assistantMsg = { role: 'assistant', content: reply, kind: 'writing', id: crypto.randomUUID(), createdAt: new Date().toISOString() }
       const finalHistory = [...nextHistory, assistantMsg]
       setWritingDraft(trimmed)
       setChatMessages(finalHistory)
       saveLearningSnapshot({
         webbStage: WEBB_SESSION_STAGES.WRITING, writingMode: true, writingIndex: slotIndex,
-        writingSubphase, writingDraft: trimmed, compositionPlan: activePlan, chatMessages: finalHistory, pendingWritingReview: null, essayMode: false,
+        writingSubphase, writingDraft: trimmed, compositionPlan: activePlan, chatMessages: finalHistory, pendingWritingReview: failedReview, essayMode: false,
       })
       addMsg(reply)
     } finally {

@@ -251,6 +251,21 @@ test('an interrupted writing submission is recovered as writing review, never as
   assert.equal(restored.writingDraft, pendingMessage.content)
 })
 
+test('an old failed writing evaluation resumes the original saved sentence', () => {
+  const pendingMessage = { role: 'user', content: 'The narrator is a girl.', id: 'failed-writing', kind: 'writing-attempt' }
+  const snapshot = {
+    snapshotVersion: 5, objectives: ['first', 'second'],
+    chatMessages: [pendingMessage, { role: 'assistant', kind: 'writing', content: 'I could not review that sentence just yet. Your words are still here, so please try submitting it again.' }],
+    acceptedSentences: { 0: { text: 'First sentence.', provenance: 'learner-message', accepted: true, sourceMessageId: 'u1' } },
+    writingAttempts: {}, writingMode: true, writingIndex: 1, writingSubphase: 'focus', writingDraft: pendingMessage.content,
+  }
+  const restored = restoreWebbCompositionState(snapshot, snapshot.objectives)
+  assert.equal(restored.pendingWritingReview.message.id, pendingMessage.id)
+  assert.equal(restored.writingDraft, pendingMessage.content)
+  const changed = restoreWebbCompositionState({ ...snapshot, writingDraft: 'A different draft.' }, snapshot.objectives)
+  assert.equal(changed.pendingWritingReview, null)
+})
+
 test('a research-stage trailing learner message is not reclassified as writing', () => {
   const restored = restoreWebbCompositionState({
     snapshotVersion: 5,
