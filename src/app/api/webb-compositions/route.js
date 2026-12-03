@@ -52,7 +52,8 @@ function cleanLearnerNotes(notes = {}, objectiveCount = 0) {
       } : {}),
       accuracy: note.accuracy === 'correct' ? 'correct' : null,
       noteReady: note.noteReady !== false,
-      ...(note.assistance === 'mrs-webb-assisted-note-recovery' ? { assistance: note.assistance, priorComprehensionSourceMessageId: note.priorComprehensionSourceMessageId || null } : {}),
+      ...(['mrs-webb-assisted-note-recovery', 'mrs-webb-contextual-note-recovery'].includes(note.assistance) ? { assistance: note.assistance, priorComprehensionSourceMessageId: note.priorComprehensionSourceMessageId || null } : {}),
+      ...(String(note.noteContext || '').trim() ? { noteContext: String(note.noteContext).trim().slice(0, 1000) } : {}),
       provenance: 'learner-message',
     }
   }

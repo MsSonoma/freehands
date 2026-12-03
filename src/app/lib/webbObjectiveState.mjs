@@ -1,4 +1,4 @@
-import { isSourceVerifiedNote, learnerMessageIndex, noteFromQualifiedAttempt, recoverAssistedWebbNote } from './webbLearnerEvidence.mjs'
+import { isSourceVerifiedNote, learnerMessageIndex, noteFromQualifiedAttempt, recoverAssistedWebbNote, recoverContextualWebbNote } from './webbLearnerEvidence.mjs'
 import { isWritingReadyNote, hasAllWritingReadyNotes } from './webbWritingFlow.mjs'
 
 export function emptyWebbObjectiveState() {
@@ -141,6 +141,23 @@ export function webbObjectiveProgress(objectives = [], state = {}) {
     writingReady: objectives.length > 0 && remainingIndices.length === 0
       && hasAllWritingReadyNotes(objectives, state.learnerNotes),
   }
+}
+
+/** At the research handoff, retain verified contextual answers with their goal.
+ * Never award additional mastery or invent learner-authored content.
+ */
+export function prepareWebbWritingReferences(objectives, state, conversation) {
+  if (!webbObjectiveProgress(objectives, state).allObjectivesMet) return state
+  let learnerNotes = state.learnerNotes || {}
+  for (const [index, objective] of objectives.entries()) {
+    if (isWritingReadyNote(learnerNotes[index])) continue
+    const evidence = state.objectiveEvidence?.[index]
+    if (evidence?.objective !== objective || evidence.comprehension !== 'demonstrated') continue
+    const attempts = [...(evidence.attempts || []), ...(evidence.latestAttempt ? [evidence.latestAttempt] : [])]
+    const note = recoverContextualWebbNote({ objectiveIndex: index, objective, attempts, conversation })
+    if (note) learnerNotes = { ...learnerNotes, [index]: note }
+  }
+  return learnerNotes === state.learnerNotes ? state : { ...state, learnerNotes }
 }
 
 // A missing essay note must not hijack checks for later, uncompleted learning goals.

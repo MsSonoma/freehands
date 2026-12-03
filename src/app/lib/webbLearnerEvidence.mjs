@@ -119,14 +119,14 @@ export function recoverAssistedWebbNote({ objectiveIndex, objective, attempts = 
   if (!demonstrated.length) return null
   for (const attempt of attempts) {
     if (attempt?.objective !== objective || attempt.accuracy !== 'correct'
-      || !attempt.reproduction || attempt.noteReady !== true || attempt.sentenceOk !== true
+      || !attempt.reproduction || attempt.noteReady !== true
       || attempt.answerRequested || attempt.ineligibleResponse) continue
     const source = verifiedAttemptSource(attempt, conversation)
     const prior = source && demonstrated.find(item => item.index < source.index)
     if (!prior) continue
     const note = createLearnerNote({
       objectiveIndex, conversation,
-      evaluation: { accuracy: 'correct', noteReady: true, sentenceOk: true, sourceMessageIndex: source.index },
+      evaluation: { accuracy: 'correct', noteReady: true, sentenceOk: attempt.sentenceOk, sourceMessageIndex: source.index },
       capturedAt: attempt.occurredAt,
     })
     if (note) return {
@@ -137,6 +137,34 @@ export function recoverAssistedWebbNote({ objectiveIndex, objective, attempts = 
     }
   }
   return null
+}
+
+/** Recover a correct contextual answer as a writing reference, not new mastery. */
+export function recoverContextualWebbNote({ objectiveIndex, objective, attempts = [], conversation = [] }) {
+  const usable = attempts.filter(attempt => attempt?.objective === objective
+    && attempt.accuracy === 'correct' && !attempt.answerRequested && !attempt.ineligibleResponse)
+    .map(attempt => ({ attempt, source: verifiedAttemptSource(attempt, conversation) }))
+    .filter(row => row.source)
+  const demonstrated = usable.filter(({ attempt }) => attempt.comprehension === 'demonstrated'
+    && (!attempt.reproduction || attempt.evidenceKind === 'fixed_fact'))
+  if (!demonstrated.length) return null
+  const eligible = usable.filter(({ attempt, source }) => demonstrated.some(row => row.source.index === source.index)
+    || (attempt.reproduction && demonstrated.some(row => row.source.index < source.index)))
+  const rank = ({ attempt }) => (attempt.noteReady === true ? 4 : 0) + (attempt.sentenceOk === true ? 2 : 0)
+  eligible.sort((a, b) => rank(b) - rank(a) || b.source.index - a.source.index)
+  const chosen = eligible[0]
+  if (!chosen) return null
+  const { attempt, source } = chosen
+  const note = createLearnerNote({
+    objectiveIndex, conversation, capturedAt: attempt.occurredAt,
+    evaluation: { accuracy: 'correct', noteReady: true, sentenceOk: attempt.sentenceOk, sourceMessageIndex: source.index },
+  })
+  return note ? {
+    ...note,
+    assistance: 'mrs-webb-contextual-note-recovery',
+    noteContext: objective,
+    priorComprehensionSourceMessageId: demonstrated[0].source.message.id || null,
+  } : null
 }
 
 export function isSourceVerifiedNote(note, conversation, objectiveIndex) {

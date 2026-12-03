@@ -138,8 +138,8 @@ export default function WebbWritingStudio({
   const visibleLessonTitle = String(lessonTitle || '').trim()
   const visibleLessonBlurb = String(lessonBlurb || '').trim()
   const showLessonContext = currentRole === 'topic' || currentRole === 'conclusion'
-  const researchNotes = (Array.isArray(sourceNotes) ? sourceNotes : []).map(value => String(value?.text || value || '').trim()).filter(Boolean)
-  const visibleResearchNotes = researchNotes.length ? researchNotes : (currentNote ? [currentNote] : [])
+  const researchNotes = (Array.isArray(sourceNotes) ? sourceNotes : []).map(value => ({ text: String(value?.text || value || '').trim(), context: String(value?.noteContext || '').trim() })).filter(value => value.text)
+  const visibleResearchNotes = researchNotes.length ? researchNotes : (currentNote ? [{ text: currentNote, context: String(note?.noteContext || '').trim() }] : [])
   const slotLabel = currentRole === 'topic' ? 'Topic sentence' : currentRole === 'conclusion' ? 'Concluding sentence' : currentRole === 'body' ? 'Body sentence' : ''
   const roleDescription = currentRole === 'topic'
     ? 'This is the first sentence of your paragraph. It tells the reader what the whole paragraph is about. Think about the lesson and what the ideas you learned have in common. You are not turning a research note into a sentence here.'
@@ -284,7 +284,7 @@ export default function WebbWritingStudio({
                     {visibleResearchNotes.length > 1 ? 'Your research notes' : 'Your research note'}
                   </div>
                   <div style={{ display: 'grid', gap: keyboardCompact ? 5 : 10 }}>
-                    {visibleResearchNotes.map((text, index) => <div key={index} style={{ color: '#172033', fontSize: keyboardCompact ? 16 : 'clamp(19px, 3.4vw, 30px)', lineHeight: keyboardCompact ? 1.35 : 1.35, fontWeight: 720 }}>{text}</div>)}
+                    {visibleResearchNotes.map(({ text, context }, index) => <div key={index}>{context && <div style={{ color: '#64748b', fontSize: 12, marginBottom: 4 }}>Learning goal: {context}</div>}<div style={{ color: '#172033', fontSize: keyboardCompact ? 16 : 'clamp(19px, 3.4vw, 30px)', lineHeight: 1.35, fontWeight: 720 }}>{text}</div></div>)}
                   </div>
                 </div>
               )}
@@ -394,7 +394,7 @@ export default function WebbWritingStudio({
                 {!slot && currentObjective && <div style={{ color: '#334155', fontSize: 16, lineHeight: 1.5, fontWeight: 650, marginBottom: 12 }}>{currentObjective}</div>}
                 {visibleResearchNotes.length > 0 && currentRole !== 'topic' && currentRole !== 'conclusion' && <div>
                   <div style={{ color: '#0f766e', fontSize: 10, fontWeight: 900, letterSpacing: 1.3, textTransform: 'uppercase', marginBottom: 6 }}>{visibleResearchNotes.length > 1 ? 'Research notes used' : 'Research note used'}</div>
-                  {visibleResearchNotes.map((text, index) => <div key={index} style={{ color: '#475569', fontSize: 15, lineHeight: 1.5 }}>{text}</div>)}
+                  {visibleResearchNotes.map(({ text, context }, index) => <div key={index} style={{ color: '#475569', fontSize: 15, lineHeight: 1.5 }}>{context && <div style={{ fontSize: 12, color: '#64748b' }}>Learning goal: {context}</div>}{text}</div>)}
                 </div>}
               </div>
             )}

@@ -5,7 +5,7 @@ import { evaluateWebbObjectives } from '../webbObjectiveEvaluation.mjs'
 import { createLearnerNote, evaluationSource } from '../webbLearnerEvidence.mjs'
 import { classifyWebbObjectiveAttempt, addWebbAssistance, WEBB_ASSISTANCE_TYPES } from '../webbMasteryModel.mjs'
 import { WEBB_SNAPSHOT_VERSION, migrateWebbSnapshot, createWritingAttempt, assembleLearnerEssay } from '../webbLearningModel.mjs'
-import { emptyWebbObjectiveState, mergeWebbObjectiveResult, reconcileWebbObjectiveState, webbObjectiveProgress, createWebbObjectiveQueue, applyWebbNoteReadiness } from '../webbObjectiveState.mjs'
+import { emptyWebbObjectiveState, mergeWebbObjectiveResult, reconcileWebbObjectiveState, webbObjectiveProgress, createWebbObjectiveQueue, applyWebbNoteReadiness, prepareWebbWritingReferences } from '../webbObjectiveState.mjs'
 
 const AUTHOR = 'The learner understands that The Magic Finger was written by Roald Dahl.'
 const NARRATOR = 'The learner understands that the narrator is a girl.'
@@ -655,6 +655,29 @@ test('a later assisted standalone note repairs writing readiness without changin
   assert.deepEqual(onlyCopy.understoodObj, [])
   const mismatch = reconcileWebbObjectiveState([objective], { understoodObj: [0], objectiveEvidence: { 0: evidence } }, conversation.slice(0, 3))
   assert.deepEqual(mismatch.learnerNotes, {})
+})
+
+test('completed research recovers all verified contextual notes without new mastery or a full sentence', () => {
+  const objectives = ['Explain where a suffix goes.', 'Explain what a glossary helps you do.']
+  const conversation = [
+    teacher('Where does a suffix go?', 'a1'), learner('at the end', 'u1'),
+    teacher('What does a glossary help you do?', 'a2'), learner('it helps you understand what photosynthesis means', 'u2'),
+  ]
+  const evidence = Object.fromEntries(objectives.map((objective, i) => {
+    const attempt = { objective, sourceMessageIndex: 2*i+1, sourceMessageId: 'u'+(i+1),
+      text: conversation[2*i+1].content, accuracy: 'correct', comprehension: 'demonstrated', noteReady: false, sentenceOk: false }
+    return [i, { objective, comprehension: 'demonstrated', mastery: 'pending', attempts: [attempt], latestAttempt: attempt }]
+  }))
+  const state = { understoodObj: [0,1], coveredObj: [0,1], learnerNotes: {}, objectiveEvidence: evidence }
+  const prepared = prepareWebbWritingReferences(objectives, state, conversation)
+  assert.equal(webbObjectiveProgress(objectives, prepared).writingReady, true)
+  assert.equal(prepared.learnerNotes[0].text, 'at the end')
+  assert.equal(prepared.learnerNotes[1].noteContext, objectives[1])
+  assert.equal(prepared.learnerNotes[0].assistance, 'mrs-webb-contextual-note-recovery')
+  assert.deepEqual(prepared.objectiveEvidence, evidence)
+  assert.deepEqual(prepared.understoodObj, [0,1])
+  assert.equal(prepareWebbWritingReferences(objectives, { ...state, understoodObj: [0] }, conversation).learnerNotes[0], undefined)
+  assert.equal(prepareWebbWritingReferences(objectives, state, conversation.slice(0, 2)).learnerNotes[1], undefined)
 })
 
 test('legacy preflight rejects bear-detail and paraphrasing-example notes without erasing mastery', async () => {

@@ -21,7 +21,7 @@ import { detectProductHelp, getProductHelpFeature, getProductHelpScript, product
 import { buildLearnerLanguageGuidance, LEARNER_LANGUAGE_MODES } from '@/app/lib/learnerLanguage.mjs'
 import {
   emptyWebbObjectiveState, reconcileWebbObjectiveState, mergeWebbObjectiveResult,
-  webbObjectiveProgress, shouldRecoverWebbNotes, createWebbObjectiveQueue, applyWebbNoteReadiness, fulfillWebbObjectiveByFacilitator,
+  webbObjectiveProgress, shouldRecoverWebbNotes, createWebbObjectiveQueue, applyWebbNoteReadiness, fulfillWebbObjectiveByFacilitator, prepareWebbWritingReferences,
 } from '@/app/lib/webbObjectiveState.mjs'
 import { updateTranscriptLiveSegment } from '@/app/lib/transcriptsClient'
 import { prepareWebbStartupObjectives } from '@/app/lib/webbStartupPreparation.mjs'
@@ -760,6 +760,7 @@ function WebbPageInner() {
         composition.compositionPlan || saved.compositionPlan || null,
         composition.acceptedSentences || {},
       )
+      restored = prepareWebbWritingReferences(saved.objectives, restored, saved.chatMessages || [])
       const validatedProgress = webbObjectiveProgress(saved.objectives, restored)
       if (composition.webbStage === WEBB_SESSION_STAGES.WRITING && validatedProgress.missingNoteIndices.length > 0) {
         composition = {
@@ -791,7 +792,9 @@ function WebbPageInner() {
         webbWorkRewardRef.current || createWorkTimerReward(learnerProfile || {}, 'webb'), 'webb')
       webbWorkRewardRef.current = restoredWorkReward
       setWebbWorkReward(restoredWorkReward)
-      const restoredTurn = restoredPacing.responseTurn?.id ? restoredPacing.responseTurn : null
+      const restoredTurn = restoredPacing.responseTurn?.id
+        && !(composition.webbStage === WEBB_SESSION_STAGES.RESEARCH && validatedProgress.writingReady)
+        ? restoredPacing.responseTurn : null
       if (restoredTurn?.escalated && restoredWorkReward.settings.style === 'countup') {
         restoredWorkReward = recordWorkTimerStall(restoredWorkReward,
           restoredTurn, getResponseElapsedSeconds(restoredTurn, Date.now()))
@@ -836,7 +839,11 @@ function WebbPageInner() {
         const pendingResponse = history.at(-1)?.role === 'user'
         const untrackedLegacy = Number(rawSaved.snapshotVersion || 0) < 5
           && !restored.understoodObj.length && history.some(message => message.role === 'user')
-        if (pendingResponse) {
+        if (progress.writingReady) {
+          if (saved.objectives.some((_, i) => !isWritingReadyNote(rawSaved.learnerNotes?.[i])) && restoredMilestones['research-to-writing'] && !restoredBreak) {
+            addMsg('Your research is complete. Your answers are saved. Choose Start writing from my research when you are ready.', { kind: 'pacing', pacingType: 'post-play-transition' })
+          }
+        } else if (pendingResponse) {
           // A refresh resumes the exact objective that owned the unanswered learner turn.
           await completeResearchTurn(history, saved.objectives, { recoverNotes: false })
         } else if (untrackedLegacy || progress.missingNoteIndices.length > 0) {
@@ -2506,6 +2513,19 @@ function WebbPageInner() {
       if (!active()) return null
       if (!currentObjectives.length) throw new Error('Learning goals are not ready yet.')
       const current = learningStateRef.current
+      const prepared = prepareWebbWritingReferences(currentObjectives, current, updatedMessages)
+      if (recoverNotes && webbObjectiveProgress(currentObjectives, prepared).writingReady) {
+        if (prepared !== current) {
+          commitLearningState(prepared)
+          queueNewNotes(current, prepared, currentObjectives)
+          const latestHistory = snapshotRef.current.chatMessages || []
+          const isPrefix = updatedMessages.every((message, index) => latestHistory[index]?.role === message.role
+            && latestHistory[index]?.content === message.content
+            && (!message.id || latestHistory[index]?.id === message.id))
+          saveLearningSnapshot({ objectives: currentObjectives, selectedLesson, chatMessages: isPrefix ? latestHistory : updatedMessages })
+        }
+        return { data: { evaluationStatus: {} }, progress: webbObjectiveProgress(currentObjectives, prepared) }
+      }
       const res = await fetch('/api/webb-objectives', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2525,7 +2545,8 @@ function WebbPageInner() {
       const data = await res.json()
       if (!active()) return null
       const before = learningStateRef.current
-      const next = mergeWebbObjectiveResult(currentObjectives, before, data, updatedMessages)
+      const merged = mergeWebbObjectiveResult(currentObjectives, before, data, updatedMessages)
+      const next = prepareWebbWritingReferences(currentObjectives, merged, updatedMessages)
       commitLearningState(next)
       queueNewNotes(before, next, currentObjectives)
       // Publish a note only with the exact conversation that contains its source.

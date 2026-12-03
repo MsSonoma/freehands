@@ -261,7 +261,7 @@ async function generateCompositionPlan(apiKey, lesson, objectives, learnerNotes,
       'Return only JSON: {"groups":[[0],[1,2],[3]]}. Include every objective index exactly once, in original source order.',
       'Group notes that express essentially the SAME underlying idea, relationship or evidence even when the objectives differ in wording.',
       'Do not force a second explanation of a thought already communicated. One body sentence is enough if notes support just one distinct thought.',
-      'Preserve genuinely different writing ideas even if about the same topic. Do not introduce facts not in learner notes.',
+      'Preserve genuinely different writing ideas even if about the same topic. Do not introduce facts not in learner notes. When noteContext is supplied, interpret the learner answer with that learning goal; the label is context, not additional learner-authored evidence.',
       'If an accepted sentence already expresses the content of later notes, group those notes with that accepted sentence source to avoid another request.',
       'A group becomes one coherent learner-authored thought, not a checklist to explain every grouped learning objective.',
     ].join(' ')
@@ -269,6 +269,7 @@ async function generateCompositionPlan(apiKey, lesson, objectives, learnerNotes,
       lesson: { title: lesson?.title || '', subject: lesson?.subject || '' },
       research: objectives.map((objective, index) => ({
         index, objective, note: String(learnerNotes?.[index]?.text || ''),
+        noteContext: String(learnerNotes?.[index]?.noteContext || ''),
       })),
       previouslyAccepted: Object.entries(acceptedSentences || {})
         .filter(([, value]) => value?.provenance === 'learner-message')
@@ -377,7 +378,7 @@ async function checkWriting(apiKey, input, callModel = null) {
     "(5) PARAGRAPH_FIT: yes if the sentence relates intelligibly to the paragraph. Reject actual contradictions, wholly unrelated ideas, or unintelligibility, not mere thematic overlap or a repeated story detail taught by the lesson.",
     "A simple child-written sentence can be excellent. Do not require a transition word, polished grammar, adult style, or new factual content beyond the saved notes.",
     "Never reward a sentence merely because it is a good example of the writing skill being studied. Judge whether it belongs in THIS essay and performs THIS role.",
-    "Research notes are the learner-authored content boundary for body thoughts. The private focus defines the writing purpose, not extra material to demand. Never rewrite, correct, complete, or suggest learner wording.",
+    "Research notes are the learner-authored content boundary for body thoughts. A noteContext label identifies the goal of a correct contextual learner response; interpret that response in context, without requiring it to have been a standalone sentence or treating the label as a separate writing task. The private focus defines the writing purpose, not extra material to demand. Never rewrite, correct, complete, or suggest learner wording.",
     "Reply exactly CONCEPT_FIT|SENTENCE_OK|SLOT_FIT|ADDS_NEW_INFORMATION|PARAGRAPH_FIT where CONCEPT_FIT is correct, partial, or incorrect and all other fields are yes or no.",
   ].join(' ')
   const user = JSON.stringify({

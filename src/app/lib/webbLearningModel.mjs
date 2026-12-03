@@ -417,7 +417,7 @@ export function buildWritingGuidanceInstructions(note, evaluation = {}, context 
     ? context.priorSentences.map(value => String(value || '').trim()).filter(Boolean)
     : []
   const sourceNotes = Array.isArray(context?.sourceNotes)
-    ? context.sourceNotes.map(value => String(value?.text || value || '').trim()).filter(Boolean)
+    ? context.sourceNotes.map(value => value?.noteContext ? { learnerAnswer: String(value.text || '').trim(), noteContext: String(value.noteContext).trim() } : String(value?.text || value || '').trim()).filter(value => typeof value === 'string' ? Boolean(value) : Boolean(value.learnerAnswer))
     : (String(note || '').trim() ? [String(note).trim()] : [])
   const slot = context?.slot || null
   const controllingIdea = String(context?.controllingIdea || '').trim()
@@ -428,7 +428,7 @@ export function buildWritingGuidanceInstructions(note, evaluation = {}, context 
     slot?.rhetoricalJob ? `Its private rhetorical job is: "${String(slot.rhetoricalJob)}".` : '',
     slot?.connection ? `Its private connection to the preceding composition is: "${String(slot.connection)}".` : '',
     role === 'body'
-      ? (sourceNotes.length ? `The learner-authored research notes are the CONTENT boundary: ${JSON.stringify(sourceNotes)}. Help the learner make ONE coherent thought for this writing purpose. Do not treat multiple source objectives as separate writing requirements or demand new examples.` : `This body slot has no bound learner note; do not invent factual content.`)
+      ? (sourceNotes.length ? `The learner-authored research notes are the CONTENT boundary: ${JSON.stringify(sourceNotes)}. Interpret a contextual learner answer with its noteContext label; the label is not learner prose. Help the learner make ONE coherent thought for this writing purpose. Do not treat multiple source objectives as separate writing requirements or demand new examples.` : `This body slot has no bound learner note; do not invent factual content.`)
       : role === 'topic'
         ? `A topic sentence is a structural opening, not a conversion of one research note. Use the lesson context and paragraph's big idea to judge whether it tells the reader what the paragraph will explain.`
         : role === 'conclusion'
