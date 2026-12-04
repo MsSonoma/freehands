@@ -247,6 +247,8 @@
   "api-routes": {
     "file": "api-routes.md",
     "systems": [
+      "owner-scoped instructional lesson file",
+      "/api/learner/instructional-lesson",
       "/api/sonoma",
       "/api/counselor",
       "/api/lesson-schedule",
@@ -281,7 +283,7 @@
       "/api/visual-aids",
       "/api/content-safety"
     ],
-    "last_updated": "2026-09-03T20:54:51Z",
+    "last_updated": "2026-12-04T01:41:16Z",
     "status": "canonical"
   },
   "mastery-evidence": {
@@ -628,6 +630,8 @@
   "lesson-assessment-architecture": {
     "file": "lesson-assessment-architecture.md",
     "systems": [
+      "parallel lesson startup",
+      "exact lesson launch",
       "buildQAPool",
       "shuffle-arrays",
       "atomic-restore",
@@ -645,7 +649,7 @@
       "saved-answer retry",
       "ungraded evaluator outage"
     ],
-    "last_updated": "2026-12-04T01:09:21Z",
+    "last_updated": "2026-12-04T01:41:16Z",
     "status": "canonical"
   },
   "session-takeover": {

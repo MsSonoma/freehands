@@ -23,15 +23,24 @@ function cookieValue(request, name) {
 }
 
 export async function POST(request, deps = {}) {
+  const start = performance.now()
+  const timing = []
+  const mark = (name, from) => timing.push(name + ';dur=' + (performance.now() - from).toFixed(1))
+  const reply = (body, init = {}) => {
+    mark('total', start)
+    return NextResponse.json(body, { ...init, headers: { 'Server-Timing': timing.join(', '), 'Cache-Control': 'private, no-store' } })
+  }
   try {
     const context = await getSyllabusRequestContext(request, deps)
-    if (context.error) return NextResponse.json({ error: context.error }, { status: context.status })
+    mark('auth', start)
+    if (context.error) return reply({ error: context.error }, { status: context.status })
     const body = await request.json().catch(() => null)
     const learnerId = validateLearnerId(body?.learnerId)
     const lessonKey = String(body?.lessonKey || '').trim()
     if (!lessonKey) throw new SyllabusError('A lessonKey is required')
     const now = deps.now || new Date()
     const repository = deps.repository || createSyllabusRepository(context.admin)
+    const resolveStarted = performance.now()
     const decision = await resolveSyllabusExecution({
       repository,
       admin: context.admin,
@@ -42,13 +51,14 @@ export async function POST(request, deps = {}) {
       now,
       fallbackTimeZone: context.user?.user_metadata?.timezone,
     })
+    mark('occurrence', resolveStarted)
     const requestedInstructionalTeacher = String(body?.instructionalTeacher || '').trim().toLowerCase()
     const activityKind = String(body?.activityKind || 'instruction').trim().toLowerCase()
     if (!['instruction', 'slate_practice'].includes(activityKind)) {
       throw new SyllabusError('Invalid Syllabus activity kind', 400, 'INVALID_ACTIVITY_KIND')
     }
     if (requestedInstructionalTeacher && requestedInstructionalTeacher !== decision.instructionalTeacher) {
-      return NextResponse.json({
+      return reply({
         error: 'This lesson is assigned to a different instructional teacher.',
         code: 'INSTRUCTIONAL_TEACHER_MISMATCH',
       }, { status: 403 })
@@ -61,12 +71,12 @@ export async function POST(request, deps = {}) {
     if (!authorization && body?.exceptionPin) {
       const verifyPin = deps.verifyFacilitatorPinForUser || verifyFacilitatorPinForUser
       if (!await verifyPin(context.admin, context.user.id, body.exceptionPin)) {
-        return NextResponse.json({ error: 'Invalid Facilitator PIN', code: 'INVALID_FACILITATOR_PIN' }, { status: 403 })
+        return reply({ error: 'Invalid Facilitator PIN', code: 'INVALID_FACILITATOR_PIN' }, { status: 403 })
       }
       authorization = 'fresh_pin'
     }
     if (!authorization) {
-      return NextResponse.json({
+      return reply({
         error: decision.reason === 'completed_repeat'
           ? 'A fresh Facilitator PIN is required to repeat completed work.'
           : 'A fresh Facilitator PIN is required to start a non-today Syllabus occurrence.',
@@ -74,7 +84,7 @@ export async function POST(request, deps = {}) {
         reason: decision.reason,
       }, { status: 409 })
     }
-    const response = NextResponse.json({
+    const response = reply({
       ok: true,
       authorization,
       occurrenceId: decision.scope.occurrenceId,
@@ -96,6 +106,6 @@ export async function POST(request, deps = {}) {
     return response
   } catch (error) {
     const status = error instanceof SyllabusError ? error.status : 500
-    return NextResponse.json({ error: error.message || 'Internal server error', code: error.code || 'INTERNAL_ERROR' }, { status })
+    return reply({ error: error.message || 'Internal server error', code: error.code || 'INTERNAL_ERROR' }, { status })
   }
 }

@@ -96,24 +96,22 @@ export async function resolveSyllabusExecution({
 }) {
   const learner = await repository.findOwnedLearner(learnerId, facilitatorId)
   if (!learner) throw new SyllabusError('Learner not found or unauthorized', 403, 'FORBIDDEN')
-  const profileTimeZone = typeof repository.findFacilitatorTimeZone === 'function'
-    ? await repository.findFacilitatorTimeZone(facilitatorId)
-    : null
+  const [profileTimeZone, syllabus] = await Promise.all([
+    typeof repository.findFacilitatorTimeZone === 'function' ? repository.findFacilitatorTimeZone(facilitatorId) : null,
+    repository.findSyllabus(facilitatorId, learnerId),
+  ])
   const calendar = resolveCalendarContext({ now, profileTimeZone, fallbackTimeZone })
-  const syllabus = await repository.findSyllabus(facilitatorId, learnerId)
   if (!syllabus?.active_revision_id) {
     // Compatibility applies only while no active Syllabus exists. Once active,
     // the canonical occurrence below is the sole instructional-date authority.
     const normalizedKey = normalizeLessonKey(lessonKey)
     const approved = Object.entries(learner.approved_lessons || {}).some(([key, available]) => available === true && normalizeLessonKey(key) === normalizedKey)
-    const legacySchedules = typeof repository.listLessonSchedule === 'function'
-      ? await repository.listLessonSchedule(facilitatorId, learnerId, calendar.today)
-      : []
+    const [legacySchedules, association] = await Promise.all([
+      typeof repository.listLessonSchedule === 'function' ? repository.listLessonSchedule(facilitatorId, learnerId, calendar.today) : [],
+      typeof repository.findLessonAssociation === 'function' ? repository.findLessonAssociation(facilitatorId, learnerId, normalizedKey) : null,
+    ])
     const scheduledToday = legacySchedules.some((row) => normalizeLessonKey(row?.lesson_key) === normalizedKey && String(row?.scheduled_date || '').slice(0, 10) === calendar.today)
     const legacyOccurrenceId = `legacy:${normalizedKey}:${calendar.today}`
-    const association = typeof repository.findLessonAssociation === 'function'
-      ? await repository.findLessonAssociation(facilitatorId, learnerId, normalizedKey)
-      : null
     const instructionalTeacher = normalizeInstructionalTeacher(association?.instructional_teacher) || DEFAULT_INSTRUCTIONAL_TEACHER
     return {
       allowedWithoutPin: approved || scheduledToday,
@@ -128,7 +126,7 @@ export async function resolveSyllabusExecution({
   const revision = await repository.findRevision(syllabus.active_revision_id, syllabus.id)
   if (!revision) throw new SyllabusError('The active Syllabus revision could not be found', 500, 'ACTIVE_REVISION_MISSING')
   const { forecastItems, associations, schedules, restartIntents, sessions, sessionEvents, lessonMetadata, removedOccurrences } = await loadSyllabusTimelineInputs({
-    repository, admin, facilitatorId, learner, activeRevision: revision, verifyLessonAccess,
+    repository, admin, facilitatorId, learner, activeRevision: revision, verifyLessonAccess, executionOnly: true,
   })
   const timeline = composeSyllabusLessonTimeline({
     activeRevision: revision,

@@ -1049,3 +1049,18 @@ test('persistent restarted occurrence authorizes the learner with the selected t
   assert.equal(resolved.scope.occurrenceId, `restart:${restartId}`)
   assert.equal(resolved.allowedWithoutPin, true)
 })
+
+test('the three lesson launch decisions skip display-only sources but still use exact occurrence inputs', async () => {
+  for (const teacher of ['sonoma', 'slate', 'webb']) {
+    const lessonKey = 'math/startup.json'
+    const repo = repository({ forecast: [{ ...forecast('startup', lessonKey, '2026-08-23'), instructional_teacher: teacher }] })
+    const skipped = ['listSlateAssignments', 'listSlateCompletions', 'listLegacyActivityRecords', 'listNoSchoolDates', 'listSyllabusIntentSourceDates']
+    skipped.forEach(name => { repo[name] = async () => assert.fail('display-only source was read: ' + name) })
+    const response = await authorizeExecution(request({ learnerId: LEARNER, lessonKey, occurrenceId: 'syllabus:startup', instructionalTeacher: teacher }), {
+      repository: repo, requestContext: { user: { id: FACILITATOR }, admin: {} }, proofSecret: 'test-secret', now: new Date('2026-08-23T16:00:00Z'),
+    })
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('server-timing'), /auth;dur=.*occurrence;dur=.*total;dur=/)
+    assert.equal((await response.json()).instructionalTeacher, teacher)
+  }
+})

@@ -11,6 +11,7 @@ import { resolveFacilitatorQuestionSource, canCreateFacilitatorSourceRevision } 
 import { normalizeFacilitatorQuestionCandidate } from '@/app/lib/facilitatorOverrideQuestion.mjs'
 import {
   getProtectedBrowserSessionId,
+  loadOwnedInstructionalLesson,
   startProtectedInstructionalSession,
 } from '@/app/lib/syllabus/executionClient'
 import { endLessonSession, heartbeatLessonSession } from '@/app/lib/sessionTracking'
@@ -1331,18 +1332,11 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
           supabaseClient: getSupabaseClient(),
         })
         snapshotServiceRef.current = snapshotService
-        const loadedSnapshot = await snapshotService.initialize()
-
-        const metaResponse = await fetch('/api/lessons/meta', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ keys: [lessonKey], learner_id: learnerId }),
-        })
-        const meta = await metaResponse.json().catch(() => null)
-        const loadedLesson = meta?.lessons?.find((entry) => (
-          (entry.lessonKey || `${entry.subject || 'general'}/${entry.file || ''}`) === lessonKey
-        )) || meta?.lessons?.[0]
-        if (!metaResponse.ok || !loadedLesson) throw new Error('This lesson could not be loaded for Liftoff.')
+        const [loadedSnapshot, loadedLesson] = await Promise.all([
+          snapshotService.initialize(),
+          loadOwnedInstructionalLesson({ learnerId, lessonKey }),
+        ])
+        if (cancelled) return
 
         const savedResultExecution = (() => { try { return localStorage.getItem(resultMarkerKey) || '' } catch { return '' } })()
         if (savedResultExecution) {

@@ -41,7 +41,7 @@ import { postSavedJudgment, SAVED_ANSWER_RETRY_MESSAGE } from '@/app/lib/assessm
 import { normalizeFacilitatorQuestionCandidate } from '@/app/lib/facilitatorOverrideQuestion.mjs'
 import { endLessonSession } from '@/app/lib/sessionTracking'
 import { useSessionTracking } from '@/app/hooks/useSessionTracking'
-import { getProtectedBrowserSessionId, startProtectedInstructionalSession } from '@/app/lib/syllabus/executionClient'
+import { getProtectedBrowserSessionId, loadOwnedInstructionalLesson, startProtectedInstructionalSession } from '@/app/lib/syllabus/executionClient'
 import { MasteryEvidenceClient } from '@/app/lib/masteryEvidence/client.js'
 import { ASSESSMENT_ROLES } from '@/app/lib/masteryEvidence/assessmentIsolation.js'
 import { MASTERY_CHECK_ROLES } from '@/app/lib/masteryEvidence/mastery.js'
@@ -183,6 +183,9 @@ function WebbPageInner() {
   const sonomaKeyboard = useSonomaKeyboard()
   const routeLearnerId = searchParams?.get('learnerId') || ''
   const routeOccurrenceId = searchParams?.get('occurrenceId') || ''
+  const routeSubject = searchParams?.get('subject') || ''
+  const routeFile = searchParams?.get('lesson') || ''
+  const routeLessonKey = routeSubject && routeFile ? routeSubject + '/' + routeFile.replace(/(?:\.json)?$/i, '.json') : ''
 
   // ── Lesson browser state ─────────────────────────────────────────────
   const [phase, setPhase]                       = useState(PHASE.LIST)
@@ -563,9 +566,11 @@ function WebbPageInner() {
     const id = routeLearnerId || (() => { try { return localStorage.getItem('learner_id') || null } catch { return null } })()
     setLearnerId(id)
     setWebbCompletionMap(getWebbCompletionForLearner(id))
-    loadLessons(id)
+    const controller = new AbortController()
+    void loadLessons(id, controller.signal)
     // Migrate: remove old single-key snapshot from before per-lesson keys
     try { localStorage.removeItem('webb_session') } catch {}
+    return () => controller.abort()
   }, []) // route learner is immutable for this mounted lesson surface
 
   useEffect(() => {
@@ -911,10 +916,10 @@ function WebbPageInner() {
 
   // Redirect to the canonical learner home when lesson list is shown.
   useEffect(() => {
-    if (phase === PHASE.LIST && !listLoading && !offerResume) {
+    if (phase === PHASE.LIST && !listLoading && !offerResume && !routeLessonKey) {
       router.replace('/learn')
     }
-  }, [phase, listLoading, offerResume, router])
+  }, [phase, listLoading, offerResume, routeLessonKey, router])
 
   // ── Supabase transcript auto-save (Mrs. Webb) ─────────────────────────
   // Debounced: fires 3 s after the last transcript change while chatting.
@@ -2074,18 +2079,32 @@ function WebbPageInner() {
   }
 
   // ── Lesson list ───────────────────────────────────────────────────────
-  async function loadLessons(id) {
+  async function loadLessons(id, signal) {
     const lid = id ?? learnerId
     setPageError('')
-    if (!lid) return
+    if (!lid) {
+      setPageError('Select a learner from the Syllabus first.')
+      setListLoading(false)
+      return
+    }
     setListLoading(true)
     try {
+      // The Syllabus supplies the exact lesson. Do not fetch the old library,
+      // unrelated Storage files, or lesson history before opening it.
+      if (routeLessonKey) {
+        const lesson = await loadOwnedInstructionalLesson({ learnerId: lid, lessonKey: routeLessonKey, signal })
+        if (signal?.aborted) return
+        try { sessionStorage.removeItem('webb_pending_lesson_key') } catch {}
+        void selectLesson(lesson.isGenerated ? { ...lesson, subject: 'generated' } : lesson)
+        return
+      }
       const [availRes, historyRes] = await Promise.all([
         fetch(`/api/learner/available-lessons?learner_id=${encodeURIComponent(lid)}`)
           .then(r => r.ok ? r.json() : Promise.reject(new Error('Could not load lessons.'))),
         fetch(`/api/learner/lesson-history?learner_id=${encodeURIComponent(lid)}&limit=200`)
           .then(r => r.ok ? r.json() : null).catch(() => null),
       ])
+      if (signal?.aborted) return
       const { lessons = [] } = availRes || {}
       setAvailableLessons(lessons)
       setAllOwnedLessons(lessons)
@@ -2145,9 +2164,9 @@ function WebbPageInner() {
         try { sessionStorage.removeItem('webb_pending_lesson_key') } catch {}
       }
     } catch (e) {
-      setPageError(e?.message || 'Could not load lessons.')
+      if (!signal?.aborted) setPageError(e?.message || 'Could not load lessons.')
     } finally {
-      setListLoading(false)
+      if (!signal?.aborted) setListLoading(false)
     }
   }
 
@@ -4251,6 +4270,16 @@ function WebbPageInner() {
     : ([...transcript].reverse().find(message => message?.role === 'assistant')?.text || '')
 
   // ── Guard: never show the retired lesson-selection shell while loading ─
+  if (phase === PHASE.LIST && !listLoading && !offerResume && routeLessonKey && pageError) {
+    return (
+      <main role="alert" style={{ padding: 24 }}>
+        <p>{pageError}</p>
+        <button type="button" onClick={() => void loadLessons(routeLearnerId || learnerId)}>Retry opening lesson</button>
+        <button type="button" onClick={() => router.replace('/learn')}>Back to Syllabus</button>
+      </main>
+    )
+  }
+
   // During initial load (listLoading=true) the page is still in PHASE.LIST.
   // Show a neutral loading screen so the old lesson browser never flashes.
   // offerResume is handled separately via its own full-screen portal overlay.

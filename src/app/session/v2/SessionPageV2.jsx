@@ -1703,8 +1703,25 @@ function SessionPageV2Inner() {
     }
   }, [currentPhase, comprehensionState, exerciseState, worksheetState, testState, openingActionActive, showWords]);
   
+  // Start public content in parallel with occurrence authorization. Never
+  // render it, read a private file, or open an execution until allowed.
+  const publicLessonRequest = useRef(null);
+  useEffect(() => {
+    if (!lessonId || regenerateParam || !['math', 'language arts', 'science', 'social studies', 'demo'].includes(subjectParam)) return;
+    const controller = new AbortController();
+    const promise = loadLesson(lessonId, subjectParam, { signal: controller.signal });
+    promise.catch(() => {}); // The gated consumer handles the error if authorized.
+    const request = { lessonId, subjectParam, promise };
+    publicLessonRequest.current = request;
+    return () => {
+      controller.abort();
+      if (publicLessonRequest.current === request) publicLessonRequest.current = null;
+    };
+  }, [lessonId, subjectParam, regenerateParam]);
+
   // Load lesson data
   useEffect(() => {
+    let cancelled = false;
     async function loadLessonData() {
       if (executionAuthorization !== 'allowed') return;
       try {
@@ -1762,13 +1779,17 @@ function SessionPageV2Inner() {
         }
         // Load lesson if lessonId provided
         else if (lessonId) {
-          lesson = await loadLesson(lessonId, subjectParam);
+          const pending = publicLessonRequest.current;
+          lesson = await (pending?.lessonId === lessonId && pending.subjectParam === subjectParam
+            ? pending.promise : loadLesson(lessonId, subjectParam));
+          if (cancelled) return;
           addEvent(`Loaded lesson: ${lesson.title}`);
         } else {
           // No lessonId - show error
           throw new Error('No lesson specified. Add ?lesson=filename&subject=math to URL');
         }
         
+        if (cancelled) return;
         const canonicalKey = deriveCanonicalLessonKey({ lessonData: lesson, lessonId });
         if (!canonicalKey) {
           throw new Error('Unable to determine lesson key for persistence.');
@@ -1777,6 +1798,7 @@ function SessionPageV2Inner() {
         setLessonData({ ...lesson, key: canonicalKey });
         setLoading(false);
       } catch (err) {
+        if (cancelled) return;
         console.error('[SessionPageV2] Lesson load error:', err);
         setError(err.message);
         setLoading(false);
@@ -1784,6 +1806,7 @@ function SessionPageV2Inner() {
     }
     
     loadLessonData();
+    return () => { cancelled = true; };
   }, [executionAuthorization, lessonId, subjectParam, regenerateParam]);
 
   // Load visual aids separately from database (facilitator-specific)

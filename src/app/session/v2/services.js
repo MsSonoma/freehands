@@ -61,7 +61,7 @@ export async function fetchMultiSentenceTTS(sentences) {
  * @param {string} subject - Subject folder (e.g., "math", "science", "language arts", "social studies")
  * @returns {Promise<Object>} Lesson data object
  */
-export async function loadLesson(lessonFilename, subject = 'math') {
+export async function loadLesson(lessonFilename, subject = 'math', { signal } = {}) {
   if (!lessonFilename) {
     throw new Error('Lesson filename required');
   }
@@ -74,14 +74,14 @@ export async function loadLesson(lessonFilename, subject = 'math') {
     const filename = `${baseFilename}.json`;
     
     // Try primary subject folder
-    const subjectFolders = [normalizedSubject, 'math', 'language arts', 'science', 'social studies'];
+    const subjectFolders = [...new Set([normalizedSubject, 'math', 'language arts', 'science', 'social studies'])];
     let response = null;
     let usedSubject = normalizedSubject;
     
     for (const folder of subjectFolders) {
       const url = `/lessons/${encodeURIComponent(folder)}/${encodeURIComponent(filename)}`;
       console.log('[Lesson] Trying:', url);
-      response = await fetch(url);
+      response = await fetch(url, { signal });
       if (response.ok) {
         usedSubject = folder;
         break;

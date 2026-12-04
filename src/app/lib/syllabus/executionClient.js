@@ -80,6 +80,19 @@ async function accessToken() {
   return token
 }
 
+export async function loadOwnedInstructionalLesson({ learnerId, lessonKey, signal }, deps = {}) {
+  const token = await (deps.accessToken || accessToken)()
+  const params = new URLSearchParams({ learnerId, lessonKey })
+  const response = await (deps.fetch || fetch)('/api/learner/instructional-lesson?' + params, {
+    cache: 'no-store', signal, headers: { Authorization: 'Bearer ' + token },
+  })
+  const result = await response.json().catch(() => null)
+  if (!response.ok || result?.lesson?.lessonKey !== lessonKey) {
+    throw new Error(result?.error || 'This lesson could not be loaded.')
+  }
+  return result.lesson
+}
+
 export async function authorizeProtectedOccurrence({ learnerId, lessonKey, occurrenceId = '', instructionalTeacher, activityKind, requestPin }, deps = {}) {
   if (!learnerId || !lessonKey) throw new Error('A learner and lesson are required.')
   const token = await (deps.accessToken || accessToken)()

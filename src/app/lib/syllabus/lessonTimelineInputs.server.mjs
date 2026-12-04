@@ -189,18 +189,19 @@ export async function loadSyllabusTimelineInputs({
   activeRevision,
   verifyLessonAccess,
   includeSlateEvidence = false,
+  executionOnly = false,
 } = {}) {
   const optionalList = async (name, ...args) => typeof repository[name] === 'function' ? repository[name](...args) : []
   const [forecastItems, associations, slateAssignments, slateCompletions, schedules, sessions, sessionEvents, legacyActivities, noSchoolDates, slateEvidence, removedOccurrences, restartIntents] = await Promise.all([
     repository.listForecastItems(activeRevision.id),
     optionalList('listLessonAssociations', facilitatorId, learner.id),
-    optionalList('listSlateAssignments', facilitatorId, learner.id),
-    optionalList('listSlateCompletions', facilitatorId, learner.id),
+    executionOnly ? [] : optionalList('listSlateAssignments', facilitatorId, learner.id),
+    executionOnly ? [] : optionalList('listSlateCompletions', facilitatorId, learner.id),
     optionalList('listLessonSchedule', facilitatorId, learner.id, activeRevision.effective_from),
     optionalList('listAllTrackedSessions', learner.id),
     optionalList('listAllLessonSessionEvents', learner.id),
-    optionalList('listLegacyActivityRecords', facilitatorId, learner.id),
-    optionalList('listNoSchoolDates', facilitatorId, learner.id, activeRevision.effective_from),
+    executionOnly ? [] : optionalList('listLegacyActivityRecords', facilitatorId, learner.id),
+    executionOnly ? [] : optionalList('listNoSchoolDates', facilitatorId, learner.id, activeRevision.effective_from),
     includeSlateEvidence
       ? loadSlateEvidenceInputs({ repository, facilitatorId, learnerId: learner.id })
       : { slateEvidenceReports: [], slateReviewReports: [] },
@@ -226,7 +227,7 @@ export async function loadSyllabusTimelineInputs({
     ...visibleSessions.map((row) => clean(row?.syllabus_occurrence_id)),
     ...visibleEvents.map((row) => clean(row?.metadata?.syllabus_occurrence_id)),
   ].filter(Boolean))]
-  const intentSourceDates = await optionalList(
+  const intentSourceDates = executionOnly ? [] : await optionalList(
     'listSyllabusIntentSourceDates',
     facilitatorId,
     learner.id,

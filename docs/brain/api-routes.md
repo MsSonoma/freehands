@@ -1,5 +1,9 @@
 # API Routes
 
+## Initial instructional lesson read
+
+GET /api/learner/instructional-lesson returns one exact lesson file after validating the signed-in facilitator and learner ownership. It is private and not cacheable. It does not create an execution, grant lesson access exceptions, or bypass teacher and occurrence checks. Slate Liftoff and Webb direct Syllabus launches use it instead of broad lesson listings. /api/syllabus/execution still composes canonical occurrences (including reconciliation and removals), but skips display-only source reads and reports authentication and occurrence decision times via Server-Timing.
+
 ## `/api/sonoma` - Core Ms. Sonoma Endpoint
 
 ### Request Format

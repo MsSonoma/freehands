@@ -42,7 +42,7 @@ export async function verifyFacilitatorLessonAccess({
   const publicPath = path.join(process.cwd(), 'public', 'lessons', folder, file)
   if (!fileExistsSync(publicPath)) return { ok: false, error: 'Lesson not found or unauthorized' }
   try {
-    const lesson = JSON.parse(fs.readFileSync(publicPath, 'utf8'))
+    const lesson = JSON.parse(fs.readFileSync(publicPath, 'utf8').replace(/^\uFEFF/, ''))
     return { ok: true, lessonKey: normalized, lesson, subject: lesson?.subject || subject, title: lesson?.title || file.replace(/\.json$/i, '') }
   } catch {
     return { ok: false, error: 'Lesson content is invalid' }
