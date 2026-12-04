@@ -524,6 +524,7 @@ export function selectDailyReviewAnchors({
   if (!cycle?.reviewDate) return [];
   const lessonKeys = [...new Set((cycle.lessonKeys || []).map((value) => String(value || '').trim()).filter(Boolean))];
   const allowedKeys = new Set(lessonKeys);
+  if (Array.isArray(cycle.lessonKeys) && !lessonKeys.length && cycle.concludedCount > 0) return [];
   const zone = validTimeZone(cycle.timeZone || 'UTC');
 
   // Session-v2 historically persisted the filename stem while Syllabus stores
@@ -562,7 +563,10 @@ export function selectWeeklyReviewAnchors({ evidenceEvents = [], cycle } = {}) {
   if (!cycle) return [];
   const start = Date.parse(cycle.windowStart || '');
   const end = Date.parse(cycle.windowEnd || '');
+  const eligibleKeys = Array.isArray(cycle.lessonKeys) && cycle.concludedCount > 0 ? cycle.lessonKeys : null;
   const windowEvents = (evidenceEvents || []).filter((event) => {
+    if (eligibleKeys && !resolveLessonKeyAgainst(String(event?.lesson_key || '').trim(), eligibleKeys)) return false;
+    if (eligibleKeys && !eligibleKeys.length) return false;
     const occurred = Date.parse(event.occurred_at || '');
     return Number.isFinite(occurred) && occurred >= start && occurred < end;
   });

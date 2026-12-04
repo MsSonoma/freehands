@@ -21,6 +21,7 @@ function normalizeUuid(value) {
 }
 
 function percentage(value) {
+  if (value == null || value === '') return null
   const n = Number(value)
   return Number.isFinite(n) && n >= 0 && n <= 100 ? n : null
 }
@@ -61,7 +62,7 @@ export async function GET(request, deps = {}) {
     const { data, error } = await query
     if (error?.code === '42P01') return NextResponse.json({ records: [] })
     if (error) throw error
-    const records = data || []
+    const records = (data || []).map(row => row.outcome === 'concluded' && row.assessment_status === 'selected' ? { ...row, test_report: { items: (row.test_results || []).map((item, index) => ({ ...item, index })), percentage: row.independent_test_percentage } } : row)
     const ids = records.map(r => String(r.execution_session_id || '')).filter(Boolean)
     if (!ids.length) return NextResponse.json({ records })
     const evidence = await admin.from('learning_evidence_events')
@@ -91,7 +92,7 @@ export async function GET(request, deps = {}) {
     return NextResponse.json({ records: records.map(row => ({
       ...row,
       ...(reviewsUnavailable ? { result_overrides_unavailable: true } : {}),
-      test_report: applySlateTestResultOverrides(
+      test_report: row.outcome === 'concluded' ? (row.test_report || null) : applySlateTestResultOverrides(
         buildSlateTestReportFromEvents(grouped.get(String(row.execution_session_id)) || [], row.independent_test_percentage),
         reviewsByRecord.get(String(row.id)) || [],
       ),

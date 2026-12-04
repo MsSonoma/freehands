@@ -480,7 +480,7 @@ export function createSyllabusRepository(admin) {
     async listAllTrackedSessions(learnerId) {
       try {
         return await readAllSupabaseRows(() => admin.from('lesson_sessions')
-          .select('id,session_id,lesson_id,instructional_teacher,started_at,ended_at')
+          .select('id,session_id,lesson_id,instructional_teacher,started_at,ended_at,ended_reason')
           .eq('learner_id', learnerId)
           .order('started_at', { ascending: true })
           .order('id', { ascending: true }))
@@ -734,7 +734,7 @@ export function createSyllabusRepository(admin) {
     },
     async listAllSlateLiftoffRecords(facilitatorId, learnerId) {
       const { data, error } = await admin.from('slate_liftoff_records')
-        .select('lesson_key, lesson_title, subject, protocol_version, started_at, completed_at, component_state, integration_confirmed, variation_confirmed, procedure_released, source')
+        .select('lesson_key, lesson_title, subject, protocol_version, started_at, completed_at, component_state, integration_confirmed, variation_confirmed, procedure_released, source, outcome, assessment_status, assessment_plan, test_results, conclusion_note, execution_session_id, syllabus_occurrence_id')
         .eq('facilitator_id', facilitatorId)
         .eq('learner_id', learnerId)
         .order('completed_at', { ascending: true })

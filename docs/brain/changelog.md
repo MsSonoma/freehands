@@ -1,3 +1,4 @@
+2026-12-04T13:40:10Z | Codex | Release facilitator-controlled Slate early conclusion and scoped assessment without full mastery credit. [#lesson-assessment-architecture: Slate conclusion]
 2026-12-04T03:14:08Z | Codex | Keep opening practice available after a reload when prior exposure rules out a fresh baseline, without interrupting a true resume. [#lesson-assessment-architecture: replay availability]
 2026-12-04T03:08:30Z | Codex | Fix the unscored replay render crash and exercise the actual Skip practice control. [#lesson-assessment-architecture: replay rendering]
 2026-12-04T02:58:32Z | Codex | Bundle the restored Sonoma rings with the lesson; do not depend on retired global CSS. [#v2-architecture: route-local animation]

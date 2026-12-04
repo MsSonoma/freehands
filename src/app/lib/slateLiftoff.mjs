@@ -395,6 +395,29 @@ export function applyLiftoffTurn(state, rawTurn = {}) {
     },
   ].slice(-80)
 
+  // Count only answered problems, not the model's queued next action.
+  const efforts = (previous.instructionalEffort || []).slice(-79)
+  if (currentProblem && effectiveObservations.length) efforts.push({
+    turn: next.turnNumber, action: previous.currentAction?.type,
+    targetComponentIds: previous.currentAction?.targetComponentIds || [],
+    problem: currentProblem.prompt, diagnostic: rawTurn?.diagnosis?.category,
+    outcomes: effectiveObservations.map(row => ({ componentId: row.componentId, result: row.result, independent: row.independent === true })),
+  })
+  next.instructionalEffort = efforts
+  const review = rawTurn?.reviewRecommendation
+  if (review && !next.procedureReleased) {
+    const ids = new Set(next.components.filter(c => c.essential !== false &&
+      (!['independent', 'retained'].includes(c.evidenceState) || c.verification?.active)).map(c => c.id))
+    const cited = efforts.filter(e => (review.citedTurns || []).includes(e.turn) &&
+      e.targetComponentIds.some(id => ids.has(id) && (review.affectedComponentIds || []).includes(id)))
+    if (new Set(cited.map(e => e.action)).size >= 2 && cited.some(e => e.outcomes.some(o => o.result === 'failure' || o.independent === false))) {
+      next.reviewRecommendation = {
+        affectedComponentIds: (review.affectedComponentIds || []).filter(id => ids.has(id)),
+        citedTurns: cited.map(e => e.turn), remainingUncertainty: clean(review.remainingUncertainty, 800),
+        recommendedNextStep: clean(review.recommendedNextStep, 800),
+      }
+    } else next.reviewRecommendation = null
+  } else next.reviewRecommendation = null
   return next
 }
 export function liftoffStateForModel(state) {
@@ -422,6 +445,7 @@ export function liftoffStateForModel(state) {
     procedureReleased: state?.procedureReleased === true,
     turnNumber: Number(state?.turnNumber || 0),
     recentTrace: (state?.trace || []).slice(-8),
+    instructionalEffort: (state?.instructionalEffort || []).slice(-20),
   }
 }
 
@@ -470,7 +494,7 @@ export function buildLiftoffSnapshotFeatureState({
     worksheetFeedback: worksheetFeedback || null,
     testResults: Array.isArray(testResults) ? testResults : [],
     ...(testItems !== undefined ? { testItems: Array.isArray(testItems) ? testItems : [] } : {}),
-    finalPercentage: Number.isFinite(Number(finalPercentage)) ? Number(finalPercentage) : null,
+    finalPercentage: finalPercentage != null && Number.isFinite(Number(finalPercentage)) ? Number(finalPercentage) : null,
     startedAt: startedAt || null,
     ...(mathSession !== undefined ? { mathSession } : {}),
     ...(mathWorkingNotes !== undefined ? { mathWorkingNotes } : {}),

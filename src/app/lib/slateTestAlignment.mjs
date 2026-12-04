@@ -36,11 +36,14 @@ function priorQuestions(lesson, liftoff) {
   return new Set([...fromLesson, ...history].map(fingerprint).filter(Boolean))
 }
 
-export function validateSlateTestAlignment({ lesson = {}, liftoff = null, testItems = [] } = {}) {
-  const objectives = assessmentObjectives(lesson, liftoff)
+export function validateSlateTestAlignment({ lesson = {}, liftoff = null, testItems = [], assessmentPlan = liftoff?.assessmentPlan } = {}) {
+  const originalObjectives = assessmentObjectives(lesson, liftoff)
+  const selected = assessmentPlan?.mode === 'selected_objectives' ? new Set(Array.isArray(assessmentPlan.selectedObjectiveIds) ? assessmentPlan.selectedObjectiveIds : []) : null
+  const objectives = selected ? originalObjectives.filter(row => selected.has(row.id)) : originalObjectives
   const problems = items(testItems)
   const errors = []
   const liftoffAssessment = Array.isArray(liftoff?.components) && liftoff.components.length > 0
+  if (selected && (!selected.size || selected.size !== objectives.length || !Array.isArray(assessmentPlan.originalObjectiveIds) || originalObjectives.length !== assessmentPlan.originalObjectiveIds.length || originalObjectives.some(row => !assessmentPlan.originalObjectiveIds.includes(row.id)) || [...selected].some(id => !(liftoff?.components || []).some(c => c.id === id && ['independent', 'retained'].includes(c.evidenceState) && c.verification?.active !== true)))) errors.push('invalid_assessment_scope')
   if (!objectives.length) errors.push('no_objectives')
   if (problems.length < Math.max(6, objectives.length)) errors.push('insufficient_test_items')
   const objectiveIds = new Set(objectives.map(x => x.id))
@@ -124,11 +127,11 @@ export function validateSlateTestAlignment({ lesson = {}, liftoff = null, testIt
 
   const lessonDemandsReasoning = /\b(defend(?:ing|s|ed)?|justif(?:y|ies|ied|ication)|explain(?:ing|s|ed)?|reasonab(?:le|leness)|prov(?:e|ing))\b/i.test(
     [lesson?.title, lesson?.blurb, lesson?.description].map(text).join(' '))
-  if (lessonDemandsReasoning && !objectives.some(obj =>
+  if (!selected && lessonDemandsReasoning && !objectives.some(obj =>
     obj.evidenceType === 'reasoned_explanation' || REASONING_SKILL.test([obj.name, obj.description].join(' ')))) {
     errors.push('lesson_reasoning_missing_from_objectives')
   }
-  if (lessonDemandsReasoning && !problems.some(item =>
+  if (!selected && lessonDemandsReasoning && !problems.some(item =>
     !items(item?.choices).length && REASONING_QUESTION.test(question(item)))) {
     errors.push('lesson_reasoning_missing_from_test')
   }

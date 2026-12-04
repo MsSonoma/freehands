@@ -92,7 +92,12 @@ function isInstructionalLesson(item = {}) {
 }
 
 function isCompleted(item = {}) {
+  if (item.actual_kind === 'concluded' || item.readiness_state === 'concluded') return false
   return item.readiness_state === 'completed' || item.actual_kind === 'completed'
+}
+
+function isSettled(item = {}) {
+  return isCompleted(item) || item.actual_kind === 'concluded'
 }
 
 function dedupeLessons(items = []) {
@@ -102,7 +107,9 @@ function dedupeLessons(items = []) {
     const id = lessonIdentity(item)
     if (!id) continue
     const current = chosen.get(id)
-    if (!current || (isCompleted(item) && !isCompleted(current))) chosen.set(id, item)
+    if (!current
+      || (isCompleted(item) && !isCompleted(current))
+      || (isSettled(item) && !isSettled(current))) chosen.set(id, item)
   }
   return [...chosen.values()]
 }
@@ -114,6 +121,8 @@ function lessonProgress(item = {}) {
     title: clean(item.title) || 'Lesson',
     subject: clean(item.subject) || 'General',
     completed: isCompleted(item),
+    concluded: item.actual_kind === 'concluded',
+    settled: isSettled(item),
   }
 }
 
@@ -147,17 +156,21 @@ export function buildDailyReviewCycles({
       const destination = reviewDate === sourceReviewDate ? (movedDate || reviewDate) : reviewDate
       const progress = lessons.map(lessonProgress)
       const completedCount = progress.filter((entry) => entry.completed).length
+      const concludedCount = progress.filter((entry) => entry.concluded).length
+      const settledCount = progress.filter((entry) => entry.settled).length
       return {
         review_type: 'daily_review',
         cycleKey: `${timeZone}:${sourceReviewDate}`,
         reviewDate: destination,
         sourceReviewDate,
         timeZone,
-        lessonKeys: [...new Set(progress.map((entry) => entry.lesson_key).filter(Boolean))],
+        lessonKeys: [...new Set(progress.filter(entry => entry.completed).map((entry) => entry.lesson_key).filter(Boolean))],
         lessons: progress,
         lessonCount: progress.length,
         completedCount,
-        ready: progress.length > 0 && completedCount === progress.length && (!today || destination === dateOnly(today)),
+        concludedCount,
+        settledCount,
+        ready: progress.length > 0 && settledCount === progress.length && (!today || destination === dateOnly(today)),
       }
     })
 }
@@ -186,6 +199,8 @@ export function buildWeeklyReviewCycles({
       const reviewDate = resolveOneTimeReviewDate(sourceReviewDate, dayOffMoves)
       const progress = lessons.map(lessonProgress)
       const completedCount = progress.filter((entry) => entry.completed).length
+      const concludedCount = progress.filter((entry) => entry.concluded).length
+      const settledCount = progress.filter((entry) => entry.settled).length
       return {
         review_type: 'weekly_review',
         cycleKey: `${timeZone}:${sourceReviewDate}`,
@@ -194,11 +209,13 @@ export function buildWeeklyReviewCycles({
         timeZone,
         windowStartDate: addDays(sourceReviewDate, -7),
         windowEndDate: sourceReviewDate,
-        lessonKeys: [...new Set(progress.map((entry) => entry.lesson_key).filter(Boolean))],
+        lessonKeys: [...new Set(progress.filter(entry => entry.completed).map((entry) => entry.lesson_key).filter(Boolean))],
         lessons: progress,
         lessonCount: progress.length,
         completedCount,
-        ready: progress.length > 0 && completedCount === progress.length && (!today || reviewDate <= dateOnly(today)),
+        concludedCount,
+        settledCount,
+        ready: progress.length > 0 && settledCount === progress.length && (!today || reviewDate <= dateOnly(today)),
       }
     })
 }
@@ -247,7 +264,7 @@ export function buildSyllabusReviewProjection({
         : card
           ? 'available'
           : cycle.ready
-            ? 'waiting_review_material'
+            ? (cycle.lessonKeys.length ? 'waiting_review_material' : 'no_eligible_review_material')
             : 'pending_lessons'
     const label = cycle.review_type === 'daily_review' ? 'Daily Review' : 'Weekly Review'
     return {
@@ -275,6 +292,8 @@ export function buildSyllabusReviewProjection({
       review_remaining_count: card?.remaining_count ?? null,
       review_progress: {
         completed_count: cycle.completedCount,
+        concluded_count: cycle.concludedCount,
+        settled_count: cycle.settledCount,
         total_count: cycle.lessonCount,
         lessons: cycle.lessons,
       },

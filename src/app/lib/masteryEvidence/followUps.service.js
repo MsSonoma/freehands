@@ -187,6 +187,7 @@ export function selectScheduledWeeklyReviewCycles({
       });
       return [{
         ...source,
+        ...(entry.concludedCount > 0 ? { concludedCount: entry.concludedCount, lessonKeys: entry.lessonKeys } : {}),
         cycleKey: entry.cycleKey,
         active: true,
         scheduledActivationAt: moved

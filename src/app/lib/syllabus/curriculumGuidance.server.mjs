@@ -197,8 +197,8 @@ export function projectCurriculumState({
     for (const key of timelineTargetKeys(item, lessonTargetsByLesson)) {
       const state = states.get(key)
       if (!state) continue
-      state.coverage_state = item.actual_kind === 'incomplete' ? 'developing' : 'covered'
-      if (state.mastery_state === 'not_measured') state.mastery_state = item.actual_kind === 'incomplete' ? 'unresolved' : 'developing'
+      state.coverage_state = ['incomplete', 'concluded'].includes(item.actual_kind) ? 'developing' : 'covered'
+      if (state.mastery_state === 'not_measured') state.mastery_state = ['incomplete', 'concluded'].includes(item.actual_kind) ? 'unresolved' : 'developing'
       state.last_instruction_at = setLaterDate(state.last_instruction_at, instructionAt)
     }
   }
@@ -207,6 +207,9 @@ export function projectCurriculumState({
   const orderedReports = [...(reports || [])].sort((a, b) => reportTime(a) - reportTime(b))
   for (const report of orderedReports) {
     const observedAt = report?.session?.ended_at || report?.session?.started_at || null
+    // A selected-objective attempt cannot award whole-requirement credit.
+    const scoped = (liftoffRecords || []).some(record => record.outcome === 'concluded' && String(record.execution_session_id) === String(report?.session?.id || report?.session?.session_id || '').replace(/^slate:/, ''))
+    if (scoped) continue
     const directlyObserved = new Set()
     for (const concept of report?.concept_evidence || []) {
       const key = conceptToRequirement.get(clean(concept?.concept_id))

@@ -202,7 +202,7 @@ export function composeSyllabusLessonTimeline({
       replacementBrowserSessionId: clean(terminal?.metadata?.replacement_browser_session_id) || null,
     }
     if (terminal) actuals.push(actual)
-    else if (lifecycle.status === 'completed') actuals.push({ ...actual, kind: 'completed' })
+    else if (['completed','concluded'].includes(lifecycle.status)) actuals.push({ ...actual, kind: lifecycle.status })
     else if (session?.started_at) actuals.push({ ...actual, kind: 'in_progress', occurred_at: session.started_at, started_at: session.started_at })
   }
   for (const event of sessionEvents || []) {
@@ -421,7 +421,7 @@ export function composeSyllabusLessonTimeline({
       historical_record: actual.historicalRecord === true,
       historical_provenance: actual.provenance || null,
       actual_started_date: actualDate(actual.started_at),
-      readiness_state: actual.kind === 'completed' ? 'completed' : (actual.kind === 'in_progress' ? 'in_progress' : details.readiness_state),
+      readiness_state: actual.kind === 'concluded' ? 'concluded' : actual.kind === 'completed' ? 'completed' : (actual.kind === 'in_progress' ? 'in_progress' : details.readiness_state),
       requires_facilitator_carry: actual.kind === 'incomplete' && Boolean(actual.consumedIntentOccurrenceId),
       carry_source_occurrence_id: actual.kind === 'incomplete' ? (actual.consumedIntentOccurrenceId || null) : null,
       carry_source_date: actual.kind === 'incomplete' ? (actual.consumedIntentPlannedDate || null) : null,

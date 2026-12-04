@@ -147,7 +147,8 @@ export function projectLiftoffSkillEvidence({ records = [], lessonTargets = [], 
     for (const component of components) {
       const skillKeys = resolveLiftoffComponentSkillKeys(component)
       if (!skillKeys.length) continue
-      const status = evidenceStatus(component)
+      const testContradicts = record.outcome === 'concluded' && (record.test_results || []).some(result => result.objectiveId === component.id && result.judgmentStatus !== 'correct')
+      const status = testContradicts ? 'verification_required' : evidenceStatus(component)
       if (status === 'not_measured') continue
       const lastEvidence = component.lastEvidence || {}
       const evidence = {

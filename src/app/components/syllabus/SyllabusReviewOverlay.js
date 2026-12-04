@@ -19,6 +19,7 @@ function statusLabel(item = {}) {
   if (item.review_status === 'completed') return 'Completed'
   if (item.review_status === 'in_progress') return 'In progress'
   if (item.review_status === 'available') return 'Ready'
+  if (item.review_status === 'no_eligible_review_material') return 'No eligible material'
   if (item.review_status === 'waiting_review_material') return 'Preparing'
   return 'Waiting for lessons'
 }
@@ -34,6 +35,7 @@ function actionLabel(item = {}, busy = false) {
   if (busy) return item.review_status === 'in_progress' ? 'Resuming...' : 'Starting...'
   if (item.review_status === 'in_progress') return 'Resume review'
   if (item.review_status === 'available') return 'Start review'
+  if (item.review_status === 'no_eligible_review_material') return 'No review needed today'
   if (item.review_status === 'waiting_review_material') return 'Preparing review'
   if (item.review_status === 'completed') return 'Review completed'
   return 'Complete lessons first'
@@ -59,9 +61,9 @@ function LessonChecklist({ lessons = [] }) {
           }}
         >
           <strong aria-hidden="true" style={{ color: lesson.completed ? '#4f6b4f' : '#9ca3af' }}>
-            {lesson.completed ? '\u2713' : '\u25CB'}
+            {lesson.completed || lesson.concluded ? '\u2713' : '\u25CB'}
           </strong>
-          <span>{lesson.title || 'Lesson'}</span>
+          <span>{lesson.title || 'Lesson'}{lesson.concluded ? ' — concluded; learning unresolved' : ''}</span>
         </div>
       ))}
     </div>
@@ -206,10 +208,11 @@ export default function SyllabusReviewOverlay({
                   <LessonChecklist lessons={lessons} />
                 </section>
               )}
+              {item.review_status === 'no_eligible_review_material' && <section className={styles.detailSection}><p>Today&apos;s attempts are settled. There are no eligible whole-lesson review questions for this cycle.</p></section>}
               {item.review_status === 'pending_lessons' && (
                 <section className={styles.detailSection}>
                   <h3>When this becomes available</h3>
-                  <p>The review unlocks after every lesson listed above is completed.</p>
+                  <p>The review unlocks after every lesson listed above is completed or deliberately concluded.</p>
                 </section>
               )}
             </>

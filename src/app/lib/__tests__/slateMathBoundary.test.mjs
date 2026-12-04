@@ -5,6 +5,7 @@ import test from 'node:test'
 import vm from 'node:vm'
 
 import * as slateLiftoff from '../slateLiftoff.mjs'
+import * as slateConclusion from '../slateConclusion.mjs'
 import * as alignment from '../slateTestAlignment.mjs'
 import * as cognitiveDemand from '../slateCognitiveDemand.mjs'
 import * as partialEvidence from '../slateLiftoffPartialEvidence.mjs'
@@ -88,7 +89,7 @@ function completion(value) {
   return JSON.stringify({ choices: [{ message: { content: typeof value === 'string' ? value : JSON.stringify(value) } }] })
 }
 
-function loadRoute(queue = []) {
+function loadRoute(queue = [], conclusionContext = null) {
   const calls = []
   const dependencies = new Map([
     ['next/server', { NextResponse: { json: (body, init = {}) => new Response(JSON.stringify(body), {
@@ -102,6 +103,8 @@ function loadRoute(queue = []) {
       validateOutput: async () => ({ safe: true }),
     }],
     ['@/app/lib/slateLiftoff.mjs', slateLiftoff],
+    ['@/app/lib/slateConclusion.mjs', slateConclusion],
+    ['@/app/lib/slateConclusion.server.mjs', { slateConclusionContext: async () => { if (!conclusionContext) throw new Error('unexpected selected assessment'); return conclusionContext } }],
     ['@/app/lib/slateMath.mjs', slateMath],
     ['@/app/lib/slateLineHelp.mjs', slateLineHelp],
     ['@/app/lib/slateTestAlignment.mjs', alignment],

@@ -217,7 +217,7 @@ async function verifySnapshotExecutionOwner(svc, { learnerId, executionSessionId
     return { ok: false, state: 'ownership_mismatch', endedReason: data.ended_reason || null, session: data };
   }
   if (data.ended_at == null) return { ok: true, state: 'active', endedReason: null, session: data };
-  if (allowCompleted && data.ended_reason === 'completed') {
+  if (allowCompleted && ['completed', 'concluded'].includes(data.ended_reason)) {
     return { ok: true, state: 'completed', endedReason: 'completed', session: data };
   }
   return { ok: false, state: 'ended', endedReason: data.ended_reason || 'ended', session: data };

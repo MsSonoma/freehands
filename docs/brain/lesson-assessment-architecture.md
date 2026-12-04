@@ -6,6 +6,10 @@ Any pre-instruction opening, including a deliberate restart or reopening after a
 
 The replay question card owns its Skip practice styling independently of the opening activities. Its regression test renders the actual replay and baseline branches and checks the skip handoff.
 
+## Mr. Slate early conclusion
+
+The facilitator may pause an attempt, offer an independent assessment covering only independently ready objectives, or conclude without a test. A concluded attempt closes the execution and preserves the review record without awarding whole-lesson mastery. Approved questions and evaluated responses are bound to the execution and used for refresh recovery. A concluded attempt can settle daily scheduling without becoming a source of whole-lesson review material. A regular full independent test retains its existing flow.
+
 ## First spoken line timing
 
 As soon as an authorized Sonoma baseline starts, prepare the lesson overview, objectives, and the first overview speech clip in the background. Use the assessment-isolated lesson, never its baseline answers or reserved pools. This preparation does not gate, score, change, or record the baseline. Adopt it once only within the same lesson and execution, fall back to the normal Discussion requests on failure, and cancel it when the attempt or route changes. Do not play instructional content until the baseline handoff and objective checks are complete.

@@ -63,7 +63,7 @@ function liftoffProgressFromSnapshot(snapshot, expectedOccurrenceId = '') {
     integration_confirmed: liftoff.integrationConfirmed === true,
     variation_confirmed: liftoff.variationConfirmed === true,
     procedure_released: liftoff.procedureReleased === true,
-    independent_test_percentage: Number.isFinite(Number(feature.finalPercentage)) ? Number(feature.finalPercentage) : null,
+    independent_test_percentage: feature.finalPercentage != null && Number.isFinite(Number(feature.finalPercentage)) ? Number(feature.finalPercentage) : null,
     assessment_index: Math.max(0, Number(feature.assessmentIndex) || 0),
   }
 }
@@ -79,7 +79,11 @@ function liftoffProgressFromRecord(record) {
     integration_confirmed: record.integration_confirmed === true,
     variation_confirmed: record.variation_confirmed === true,
     procedure_released: record.procedure_released === true,
-    independent_test_percentage: Number.isFinite(Number(record.independent_test_percentage)) ? Number(record.independent_test_percentage) : null,
+    outcome: record.outcome || 'completed',
+    assessment_status: record.assessment_status || 'full',
+    assessment_plan: record.assessment_plan || null,
+    conclusion_note: record.conclusion_note || null,
+    independent_test_percentage: record.independent_test_percentage != null && Number.isFinite(Number(record.independent_test_percentage)) ? Number(record.independent_test_percentage) : null,
     assessment_index: null,
   }
 }
@@ -401,14 +405,14 @@ export default function FacilitatorSyllabusLessonOverlay({
   const displayStatus = repeatDeliveryActive ? 'Retry ready' : actualKind === 'completed' ? 'Completed' : actualKind === 'in_progress' ? 'In progress' : actualKind === 'incomplete' ? 'Incomplete' : (readiness || selection.syllabus_state?.replaceAll('_', ' ') || 'Ready')
   const retentionAnnotation = (item.slate_annotations || []).find((annotation) => annotation?.kind === 'retention') || null
   const completedLiftoffProgress = liftoffProgressFromRecord(liftoffRecord)
-  const displayedLiftoffProgress = actualKind === 'completed' && completedLiftoffProgress
+  const displayedLiftoffProgress = ['completed', 'concluded'].includes(actualKind) && completedLiftoffProgress
     ? completedLiftoffProgress
     : (liftoffProgress || completedLiftoffProgress)
   const liftoffComponents = displayedLiftoffProgress?.component_state || []
   const liftoffEssentialComponents = liftoffComponents.filter((component) => component?.essential !== false)
   const liftoffIndependentCount = liftoffEssentialComponents.filter((component) => ['independent', 'retained'].includes(String(component?.evidenceState || ''))).length
   const liftoffEssentialCount = liftoffEssentialComponents.length || liftoffComponents.length
-  const liftoffLive = displayedLiftoffProgress?.source === 'live_snapshot' && actualKind !== 'completed'
+  const liftoffLive = displayedLiftoffProgress?.source === 'live_snapshot' && !['completed', 'concluded'].includes(actualKind)
 
   async function refreshAfterChange() {
     if (typeof onChanged === 'function') await onChanged()
@@ -1037,6 +1041,7 @@ export default function FacilitatorSyllabusLessonOverlay({
                 <summary>Instructional details</summary>
                 <p><strong>Phase:</strong> {String(displayedLiftoffProgress.phase || 'active').replaceAll('_', ' ')}{displayedLiftoffProgress.updated_at ? <span> · Updated {prettyDateTime(displayedLiftoffProgress.updated_at)}</span> : null}</p>
                 <p><strong>Integrated use:</strong> {displayedLiftoffProgress.integration_confirmed ? 'Confirmed' : 'Not confirmed'} · <strong>Variation:</strong> {displayedLiftoffProgress.variation_confirmed ? 'Confirmed' : 'Not confirmed'} · <strong>Procedure released:</strong> {displayedLiftoffProgress.procedure_released ? 'Yes' : 'No'}</p>
+                {displayedLiftoffProgress.outcome === 'concluded' && <div><p><strong>Attempt concluded</strong> — whole-lesson mastery not established.</p><p>{displayedLiftoffProgress.assessment_status === 'selected' ? `Selected objectives: ${displayedLiftoffProgress.assessment_plan?.selectedObjectiveIds?.length || 0} of ${displayedLiftoffProgress.assessment_plan?.originalObjectiveIds?.length || 0}` : displayedLiftoffProgress.assessment_status === 'interrupted' ? 'Assessment interrupted' : 'Not assessed'}</p>{displayedLiftoffProgress.conclusion_note && <p>Facilitator note: {displayedLiftoffProgress.conclusion_note}</p>}</div>}
                 {displayedLiftoffProgress.independent_test_percentage != null && Number.isFinite(Number(displayedLiftoffProgress.independent_test_percentage)) && <p><strong>Independent test:</strong> {Math.round(Number(displayedLiftoffProgress.independent_test_percentage))}%</p>}
                 {liftoffComponents.some((component) => component.description || (Array.isArray(component.dependencies) && component.dependencies.length > 0)) && <ul>{liftoffComponents.map((component) => <li key={`detail-${component.id || component.name}`}><strong>{component.name || component.id || 'Objective'}:</strong> {String(component.evidenceState || 'unobserved').replaceAll('_', ' ')}{component.description ? <div>{component.description}</div> : null}{Array.isArray(component.dependencies) && component.dependencies.length > 0 ? <small>Depends on: {component.dependencies.join(', ')}</small> : null}</li>)}</ul>}
                 {(displayedLiftoffProgress.responsibility_trace || []).length > 0 && <details><summary>Instructional trace</summary><ol>{displayedLiftoffProgress.responsibility_trace.map((entry, index) => <li key={String(entry.turn || index) + '-' + index}><strong>Turn {entry.turn || index + 1}:</strong> {String(entry.diagnosis || 'unknown').replaceAll('_', ' ')}{entry.evidence ? <span> - {entry.evidence}</span> : null}{entry.action?.type ? <div><strong>Next move:</strong> {String(entry.action.type).replaceAll('_', ' ')}{entry.action.reason ? <span> - {entry.action.reason}</span> : null}</div> : null}</li>)}</ol></details>}

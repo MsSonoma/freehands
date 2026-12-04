@@ -17,6 +17,8 @@ import {
 import { endLessonSession, heartbeatLessonSession } from '@/app/lib/sessionTracking'
 import { getSupabaseClient } from '@/app/lib/supabaseClient.js'
 import { updateTranscriptLiveSegment } from '@/app/lib/transcriptsClient'
+import { buildSlateAssessmentPlan } from '@/app/lib/slateConclusion.mjs'
+import { requestSlateConclusion } from '@/app/lib/slateConclusionClient.js'
 import { recordSlateLiftoffEvidence } from '@/app/lib/slateLiftoffClient.js'
 import { slateMathAnswersEquivalent } from '@/app/lib/slateAnswerEquivalence.mjs'
 import { postSlateJudgmentWithRetry } from '@/app/lib/slateJudgmentRetry.mjs'
@@ -311,6 +313,12 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
   const [finalPercentage, setFinalPercentage] = useState(null)
   const [completedRecordId, setCompletedRecordId] = useState(null)
   const [completedReport, setCompletedReport] = useState(null)
+  const [concludedRecord, setConcludedRecord] = useState(null)
+  const [conclusionOpen, setConclusionOpen] = useState(false)
+  const [conclusionNote, setConclusionNote] = useState('')
+  const [conclusionError, setConclusionError] = useState('')
+  const conclusionPinRef = useRef(null)
+  const conclusionLockRef = useRef(false)
   const [resultReviewTarget, setResultReviewTarget] = useState(null)
   const [resultReviewKind, setResultReviewKind] = useState(null)
   const [resultReviewError, setResultReviewError] = useState('')
@@ -724,6 +732,8 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
       row.syllabus_occurrence_id === occurrenceId && row.lesson_key === lessonKey)
     if (!record) return null
     setCompletedRecordId(record.id)
+    setConcludedRecord(record.outcome === 'concluded' ? record : null)
+    if (record.outcome === 'concluded') setTestResults(record.test_results || [])
     setCompletedReport(record.test_report || null)
     setResultReviewsUnavailable(Boolean(record.result_overrides_unavailable || record.test_report_unavailable))
     setFinalPercentage(record.independent_test_percentage)
@@ -823,7 +833,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
     assessmentMathTextRef.current = restoredAssessmentText
     setTestResults(needsReplacement || restartTransferredTest || oldWorksheetSnapshot ? [] : (Array.isArray(feature.testResults) ? feature.testResults : []))
     if (needsReplacement || restartTransferredTest) canonicalReservedTestRef.current = []
-    setFinalPercentage(Number.isFinite(Number(feature.finalPercentage)) ? Number(feature.finalPercentage) : null)
+    setFinalPercentage(feature.finalPercentage != null && Number.isFinite(Number(feature.finalPercentage)) ? Number(feature.finalPercentage) : null)
     const restoredMathArchive = Array.isArray(feature.mathArchive) ? feature.mathArchive : []
     mathArchiveRef.current = restoredMathArchive
     setMathArchive(restoredMathArchive)
@@ -1352,11 +1362,23 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
         ])
         if (cancelled) return
 
+        // Recover a saved conclusion even if the browser closed before setting its result marker.
         const savedResultExecution = (() => { try { return localStorage.getItem(resultMarkerKey) || '' } catch { return '' } })()
+        const checkpointExecution = loadedSnapshot?.featureState?.executionSessionId
+        if (!savedResultExecution && checkpointExecution && loadedSnapshot?.featureState?.occurrenceId === occurrenceId) {
+          const recovered = await loadCompletedReport(checkpointExecution)
+          if (recovered?.outcome === 'concluded') {
+            setLesson(loadedLesson)
+            completionSettledRef.current = true
+            try { localStorage.setItem(resultMarkerKey, checkpointExecution) } catch {}
+            setPhase('complete')
+            return
+          }
+        }
         if (savedResultExecution) {
           setLesson(loadedLesson)
           const recovered = await loadCompletedReport(savedResultExecution)
-          if (!recovered?.test_report?.items?.length) {
+          if (!recovered || (recovered.outcome !== 'concluded' && !recovered.test_report?.items?.length)) {
             throw new Error('The completed lesson is saved, but its independent results could not be verified yet. Please reopen this page after the evidence becomes available.')
           }
           completionSettledRef.current = true
@@ -1402,6 +1424,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
           else resumeSnapshot = snapshotService.snapshot || loadedSnapshot
         }
 
+        if (resumeDecision === 'restart' && resumeSnapshot?.featureState?.liftoff?.assessmentPlan) resumeDecision = 'resume'
         if (resumeDecision === 'restart') {
           // Only the protected owner may discard this lesson's saved progress.
           // Keep the recovered copy locally if execution ownership changes mid-delete.
@@ -1414,8 +1437,68 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
         }
 
         startedAtRef.current = resumeSnapshot?.featureState?.startedAt || new Date().toISOString()
+        // The approved plan and evaluated answers are server-backed; do not let a
+        // stale local snapshot replace the question set or reset answered questions.
+        const scopedIdentity = { executionSessionId: started.id, learnerId, lessonKey, occurrenceId: started.occurrenceId || occurrenceId,
+          browserSessionId, lessonTitle: loadedLesson.title, subject: loadedLesson.subject }
+        const scoped = await requestSlateConclusion('/conclude', { ...scopedIdentity, action: 'read' })
+        if (scoped.record?.outcome === 'concluded') {
+          setLesson(loadedLesson)
+          setConcludedRecord(scoped.record)
+          setTestResults(scoped.record.test_results || [])
+          setFinalPercentage(scoped.record.independent_test_percentage)
+          completionSettledRef.current = true
+          try { localStorage.setItem(resultMarkerKey, started.id) } catch {}
+          setPhase('complete')
+          return
+        }
+        if (scoped.approved) {
+          const approved = scoped.approved
+          const savedResults = approved.test_results || []
+          const state = { ...approved.instructional_state, assessmentPlan: approved.plan }
+          const testItems = approved.test_items
+          if (!validateSlateTestAlignment({ lesson: loadedLesson, liftoff: state, testItems }).ok) throw new Error('The saved selected assessment is invalid. Contact the facilitator.')
+          if (savedResults.length === testItems.length) {
+            const result = await requestSlateConclusion('/conclude', { ...scopedIdentity, state, assessmentStatus: 'selected', results: savedResults })
+            setLesson(loadedLesson)
+            setConcludedRecord(result.record)
+            setTestResults(savedResults)
+            setFinalPercentage(result.record.independent_test_percentage)
+            completionSettledRef.current = true
+            try { localStorage.setItem(resultMarkerKey, started.id) } catch {}
+            setPhase('complete')
+            try { await snapshotService.deleteSnapshot() } catch {}
+            return
+          }
+          const base = resumeSnapshot || { transcript: [], featureState: {} }
+          const old = base.featureState || {}
+          const sameItem = old.phase === 'test' && old.assessmentIndex === savedResults.length
+            && old.liftoff?.assessmentPlan && old.executionSessionId === started.id
+          resumeSnapshot = { ...base, featureState: {
+            ...old, ...buildLiftoffSnapshotFeatureState({
+              occurrenceId, executionSessionId: started.id, phase: 'test', liftoff: state,
+              slateText: 'Continue your selected-objective assessment.', testItems, testResults: savedResults,
+              assessmentIndex: savedResults.length, startedAt: old.startedAt || startedAtRef.current,
+              ...(sameItem ? { assessmentMathSession: old.assessmentMathSession, assessmentMathWorkingNotes: old.assessmentMathWorkingNotes,
+                assessmentMathPending: old.assessmentMathPending, assessmentMathText: old.assessmentMathText,
+                assessmentMathTextLocation: old.assessmentMathTextLocation, assessmentMathFingerprint: old.assessmentMathFingerprint } :
+                { assessmentMathSession: null, assessmentMathWorkingNotes: null, assessmentMathPending: null,
+                  assessmentMathText: '', assessmentMathTextLocation: '', assessmentMathFingerprint: '' }),
+            }),
+          } }
+          resumeDecision = 'resume'
+        } else if (resumeSnapshot?.featureState?.liftoff?.assessmentPlan) {
+          // A transferred execution cannot use another execution's approved test.
+          // Preserve teaching evidence, retire exposed questions and ask the facilitator again.
+          const old = resumeSnapshot.featureState
+          const { assessmentPlan: ignored, ...state } = old.liftoff
+          state.problemHistory = [...(state.problemHistory || []), ...(old.testItems || []).map(item => ({ prompt: questionText(item) }))].slice(-40)
+          state.procedureReleased = false
+          resumeSnapshot = { ...resumeSnapshot, featureState: { ...old, liftoff: state, phase: 'active',
+            testItems: [], testResults: [], assessmentIndex: 0, assessmentMathPending: null, pendingAdvance: null } }
+        }
         const savedAssessment = Array.isArray(resumeSnapshot?.featureState?.testItems) ? resumeSnapshot.featureState.testItems : []
-        if (savedAssessment.length && validateSlateTestAlignment({ lesson: loadedLesson, liftoff: resumeSnapshot.featureState.liftoff, testItems: savedAssessment }).ok) {
+        if (!resumeSnapshot?.featureState?.liftoff?.assessmentPlan && savedAssessment.length && validateSlateTestAlignment({ lesson: loadedLesson, liftoff: resumeSnapshot.featureState.liftoff, testItems: savedAssessment }).ok) {
           await initializeCanonicalMasteryEvidence({ loadedLesson, activeSession: started, browserSessionId, providedTestItems: savedAssessment })
         }
 
@@ -1799,6 +1882,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
   }
   const regenerateSlateTestQuestion = async ({ target, feedback, pin, proposal, commit }) => {
     const item = testItems[assessmentIndex]
+    if (liftoff?.assessmentPlan) throw new Error('The facilitator-approved question set is fixed. You can pause or conclude this assessment instead.')
     if (phase !== 'test' || busy || assessmentSubmitLockRef.current || assessmentMathPendingRef.current ||
         snapshotServiceRef.current?.writesFenced || !item || questionText(item) !== target?.question ||
         testResults.length > assessmentIndex) {
@@ -2048,12 +2132,14 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
       setTestPrintBusy(false)
     }
   }, [lesson?.title, lessonKey, phase, testItems, testPrintBusy])
-  const beginIndependentAssessment = useCallback(async (loadedLesson, liftoffState) => {
+  const beginIndependentAssessment = useCallback(async (loadedLesson, liftoffState, approvedItems = null) => {
     setPhase('preparing_test')
     const sets = buildAssessmentSets(loadedLesson)
-    let alignedTestItems = sets.test
+    let alignedTestItems = approvedItems || sets.test
     try {
+      if (liftoffState?.assessmentPlan && !approvedItems) throw new Error('The approved assessment is not available. Reopen this attempt to recover it.')
       if (!validateSlateTestAlignment({ lesson: loadedLesson, liftoff: liftoffState, testItems: alignedTestItems }).ok) {
+        if (liftoffState?.assessmentPlan) throw new Error('The approved assessment did not pass validation.')
         const response = await fetch('/api/slate-liftoff', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2068,10 +2154,11 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
       const alignment = validateSlateTestAlignment({ lesson: loadedLesson, liftoff: liftoffState, testItems: alignedTestItems })
       if (!alignment.ok) throw new Error('The reserved test does not adequately assess every essential Liftoff objective. No test score was recorded.')
       if (!sessionRef.current?.id || snapshotServiceRef.current?.writesFenced) return
-      await initializeCanonicalMasteryEvidence({
+      if (!liftoffState?.assessmentPlan) await initializeCanonicalMasteryEvidence({
         loadedLesson, activeSession: sessionRef.current,
         browserSessionId: browserSessionIdRef.current, providedTestItems: alignedTestItems,
       })
+      else { masteryEvidenceClientRef.current = null; canonicalReservedTestRef.current = [] }
       if (snapshotServiceRef.current?.writesFenced) return
     } catch (cause) {
       setError(cause?.message || 'The independent test could not be aligned with Liftoff.')
@@ -2100,10 +2187,14 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
       setPhase('error')
       return
     }
-    const text = 'Liftoff is complete. Now take the independent test. No help or answer feedback until the test is finished.'
+    const text = liftoffState?.assessmentPlan ? 'Now we will check the skills you have practiced successfully. This test covers only those skills. No help or answer feedback until the test is finished.' : 'Liftoff is complete. Now take the independent test. No help or answer feedback until the test is finished.'
     setSlateText(text)
     appendTranscript('assistant', text, { kind: 'test_start' })
-    void persistLiftoffSnapshot({ phase: 'test', liftoff: liftoffState, slateText: text, testItems: alignedTestItems, assessmentIndex: 0, worksheetFeedback: null, testResults: [], finalPercentage: null })
+    if (!await persistLiftoffSnapshot({ phase: 'test', liftoff: liftoffState, slateText: text, testItems: alignedTestItems, assessmentIndex: 0, worksheetFeedback: null, testResults: [], finalPercentage: null })) {
+      setError('The assessment could not be saved. Reopen the lesson to recover the approved test.')
+      setPhase('error')
+      return
+    }
     // The independent-test question appears in the transcript once the introduction ends.
     await speak(text)
     if (componentActiveRef.current && !snapshotServiceRef.current?.writesFenced) {
@@ -2471,6 +2562,97 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
     }
   }, [answer, appendTranscript, busy, lesson, lineHelpBusy, lineHelpTarget, persistLiftoffSnapshot, phase, scheduleMathSnapshot, selectedMathTextLocation, speak, stopReminderSpeech])
 
+  const settleConcludedAttempt = useCallback(async (status, results, pin = '', note = '') => {
+    const activeSession = sessionRef.current
+    if (!activeSession?.id || snapshotServiceRef.current?.writesFenced) throw new Error('This attempt is no longer active.')
+    const state = liftoffRef.current
+    const reply = await requestSlateConclusion('/conclude', {
+      executionSessionId: activeSession.id, learnerId, lessonKey, occurrenceId: activeSession.occurrenceId || occurrenceId,
+      browserSessionId: browserSessionIdRef.current, lessonTitle: lesson?.title || lessonKey, subject: lesson?.subject,
+      state, assessmentStatus: status, results, pin, note,
+    })
+    const record = reply.record
+    if (!record?.id) throw new Error('The conclusion was not verified.')
+    completionSettledRef.current = true
+    try { localStorage.setItem(resultMarkerKey, activeSession.id) } catch {}
+    setCompletedRecordId(record.id)
+    setConcludedRecord(record)
+    setTestResults(record.test_results || [])
+    setFinalPercentage(record.independent_test_percentage)
+    setCompletedReport(null)
+    setConclusionOpen(false)
+    setPhase('complete')
+    const message = status === 'selected'
+      ? `This attempt is finished. Your selected-skills test score is ${record.independent_test_percentage} percent. We can work on the other skills another time.`
+      : 'This attempt is finished for today. Your work has been saved.'
+    appendTranscript('assistant', message)
+    setSlateText(message)
+    try { await updateTranscriptLiveSegment({ learnerId, learnerName: localStorage.getItem('learner_name') || '',
+      lessonId: lessonKey, lessonTitle: lesson?.title || lessonKey, startedAt: startedAtRef.current || new Date().toISOString(),
+      lines: transcriptRef.current, teacher: 'slate' }) } catch {}
+    try { await snapshotServiceRef.current?.deleteSnapshot?.() } catch {}
+    void speak(message)
+    return record
+  }, [learnerId, lessonKey, occurrenceId, lesson?.title, lesson?.subject, resultMarkerKey, appendTranscript, speak])
+
+  const openConclusionReview = useCallback(async () => {
+    if (busy || exiting || conclusionLockRef.current || submitLockRef.current || assessmentSubmitLockRef.current) return
+    const pin = await requestFacilitatorPinException({ title: 'Review this attempt', message: 'Enter the facilitator PIN to review the learning and decide how to proceed.' })
+    if (!pin) return
+    conclusionPinRef.current = pin
+    setConclusionError('')
+    setConclusionNote('')
+    setConclusionOpen(true)
+    audioRef.current?.pause()
+  }, [busy, exiting])
+
+  const decideConclusion = useCallback(async (choice) => {
+    if (conclusionLockRef.current || !conclusionPinRef.current || busy || snapshotServiceRef.current?.writesFenced) return
+    const pin = conclusionPinRef.current
+    conclusionLockRef.current = true
+    setBusy(true)
+    setConclusionError('')
+    try {
+      if (choice === 'selected') {
+        const current = liftoffRef.current
+        const activeSession = sessionRef.current
+        if (!activeSession?.id || phase !== 'active') throw new Error('This attempt is no longer teaching.')
+        if (!await persistLiftoffSnapshot({ liftoff: current })) throw new Error('Progress could not be saved.')
+        const reply = await requestSlateConclusion('', {
+          mode: 'prepare_test', selectedAssessment: true, pin, lesson, state: current, note: conclusionNote,
+          executionSessionId: activeSession.id, learnerId, lessonKey, occurrenceId: activeSession.occurrenceId || occurrenceId,
+          browserSessionId: browserSessionIdRef.current, lessonTitle: lesson?.title, subject: lesson?.subject,
+        })
+        const approved = reply.approved
+        if (!approved?.plan || !approved.instructional_state || !approved.test_items?.length) throw new Error('No approved assessment was saved.')
+        const next = { ...approved.instructional_state, assessmentPlan: approved.plan }
+        liftoffRef.current = next
+        setLiftoff(next)
+        pendingAdvanceRef.current = null
+        setPendingAdvance(null)
+        introTeachingRef.current = null
+        setIntroTeaching(null)
+        setQuestionPending(false)
+        setConclusionOpen(false)
+        await beginIndependentAssessment(lesson, next, approved.test_items)
+      } else if (choice === 'pause') {
+        if (!await persistLiftoffSnapshot()) throw new Error('Progress could not be saved.')
+        audioRef.current?.pause()
+        musicAudioRef.current?.pause()
+        router.push('/learn')
+      } else {
+        await settleConcludedAttempt(liftoffRef.current?.assessmentPlan ? 'interrupted' : 'not_assessed',
+          liftoffRef.current?.assessmentPlan ? testResults : [], pin, conclusionNote)
+      }
+      conclusionPinRef.current = null
+    } catch (error) {
+      setConclusionError(error?.message || 'The decision could not be saved. Your progress is retained.')
+    } finally {
+      setBusy(false)
+      conclusionLockRef.current = false
+    }
+  }, [busy, phase, persistLiftoffSnapshot, lesson, learnerId, lessonKey, occurrenceId, beginIndependentAssessment, router, settleConcludedAttempt, testResults, conclusionNote])
+
   const finishLesson = useCallback(async (results, { stillOwns = finishOwnershipRef.current || (() => true) } = {}) => {
     if (!stillOwns()) return
     const alignment = validateSlateTestAlignment({ lesson, liftoff, testItems: testItemsRef.current })
@@ -2479,6 +2661,10 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
     }
     const score = summarizeSlateTestResults(results)
     if (!score.complete) throw new Error('An independent test response still needs evaluation. No grade was recorded.')
+    if (liftoff?.assessmentPlan) {
+      await settleConcludedAttempt('selected', results)
+      return
+    }
     const percentage = score.percentage
     setFinalPercentage(percentage)
     const activeSession = sessionRef.current
@@ -2550,7 +2736,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
     setPhase('complete')
     if (liftoffEvidenceSaved) void loadCompletedReport(activeSession.id).catch((error) => setResultReviewError(error?.message || 'Could not load facilitator review options.'))
     void speak(completionText)
-  }, [appendTranscript, learnerId, lesson?.subject, lesson?.title, lessonKey, liftoff, occurrenceId, speak, loadCompletedReport, resultMarkerKey])
+  }, [appendTranscript, learnerId, lesson?.subject, lesson?.title, lessonKey, liftoff, occurrenceId, speak, loadCompletedReport, resultMarkerKey, settleConcludedAttempt])
 
   const submitAssessmentAnswer = useCallback(async (choiceValue = null) => {
     const item = currentAssessment
@@ -2665,9 +2851,17 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
       }
 
       const alreadySaved = testResults.some((entry) => entry?.submissionId === pending.id)
-      const result = { ...pending.result, submissionId: pending.id }
+      const result = { ...pending.result, submissionId: pending.id, itemId: item.id, objectiveId: item.objectiveId || item.objective_id, demandType: item.demandType, criterion: item.criterion }
       const nextResults = [...testResults, result]
-      const savedResults = alreadySaved ? testResults : nextResults
+      let savedResults = alreadySaved ? testResults : nextResults
+      if (liftoffRef.current?.assessmentPlan) {
+        const activeSession = sessionRef.current
+        const recorded = await requestSlateConclusion('/conclude', { action: 'answer', executionSessionId: activeSession.id,
+          learnerId, lessonKey, occurrenceId: activeSession.occurrenceId || occurrenceId, browserSessionId: browserSessionIdRef.current,
+          results: [result] })
+        if (!Array.isArray(recorded.results)) throw new Error('The selected assessment response could not be saved.')
+        savedResults = recorded.results
+      }
       setTestResults(savedResults)
       const hasNextAssessment = submittedIndex + 1 < testItems.length
       pending = { ...pending, status: hasNextAssessment ? 'advance' : 'finish', nextResults: savedResults }
@@ -2707,7 +2901,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
       setBusy(false)
       assessmentSubmitLockRef.current = false
     }
-  }, [appendTestQuestion, appendTranscript, assessmentAnswer, assessmentIndex, assessmentMathMatches, assessmentMathResolution, busy, currentAssessment, currentAssessmentItems, finishLesson, persistLiftoffSnapshot, phase, recordCanonicalMasteryAnswer, scheduleMathSnapshot, testItems.length, testResults])
+  }, [appendTestQuestion, appendTranscript, assessmentAnswer, assessmentIndex, assessmentMathMatches, assessmentMathResolution, busy, currentAssessment, currentAssessmentItems, finishLesson, persistLiftoffSnapshot, phase, recordCanonicalMasteryAnswer, scheduleMathSnapshot, testItems.length, testResults, learnerId, lessonKey, occurrenceId])
 
   if (phase === 'resume_choice') {
     return (
@@ -2779,15 +2973,24 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
         <main data-slate-results-scroll style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch', padding: '16px 20px 48px' }}>
           <div style={{ width: '100%', maxWidth: 760, margin: '0 auto' }}>
             <ReviewTeacherVideoStage teacher="slate" ref={videoRef} />
-            <h1 style={{ fontSize: 24 }}>Independent Test Results</h1>
-            <SlateIndependentTestReport items={testResults} percentage={finalPercentage}
+            <h1 style={{ fontSize: 24 }}>{concludedRecord ? 'Attempt concluded' : 'Independent Test Results'}</h1>
+            {concludedRecord && <section style={{ margin: '16px 0', padding: 12, border: '1px solid currentColor', borderRadius: 8 }}>
+              <strong>{concludedRecord.assessment_status === 'selected' ? 'Selected-objective assessment' : concludedRecord.assessment_status === 'interrupted' ? 'Assessment interrupted' : 'Not assessed'}</strong>
+              <p>Whole-lesson mastery has not been established.</p>
+              {concludedRecord.assessment_status === 'selected' && <p>Objective coverage: {concludedRecord.assessment_plan?.selectedObjectiveIds?.length || 0} of {concludedRecord.assessment_plan?.originalObjectiveIds?.length || 0}</p>}
+              {(concludedRecord.assessment_plan?.deferredObjectives || []).length > 0 && <p>Deferred: {concludedRecord.assessment_plan.deferredObjectives.map(c => c.name || c.id).join('; ')}</p>}
+              {concludedRecord.assessment_plan?.unresolvedReleaseCriteria?.length > 0 && <p>Still to verify: {concludedRecord.assessment_plan.unresolvedReleaseCriteria.join(', ')}</p>}
+              {concludedRecord.conclusion_note && <p>Facilitator note: {concludedRecord.conclusion_note}</p>}
+            </section>}
+            {(!concludedRecord || concludedRecord.assessment_status === 'selected') && <SlateIndependentTestReport items={testResults} percentage={finalPercentage}
               report={completedReport}
               reviewsUnavailable={resultReviewsUnavailable || !completedRecordId}
-              onGradeReview={completedRecordId && !resultReviewsUnavailable ? (row) => { setResultReviewTarget(row); setResultReviewKind('grade'); setResultReviewError('') } : null}
-              onQuestionReview={completedRecordId && !resultReviewsUnavailable ? (row) => { setResultReviewTarget(row); setResultReviewKind('question'); setResultReviewError('') } : null}
-            />
+              onGradeReview={!concludedRecord && completedRecordId && !resultReviewsUnavailable ? (row) => { setResultReviewTarget(row); setResultReviewKind('grade'); setResultReviewError('') } : null}
+              onQuestionReview={!concludedRecord && completedRecordId && !resultReviewsUnavailable ? (row) => { setResultReviewTarget(row); setResultReviewKind('question'); setResultReviewError('') } : null}
+            />}
+            {concludedRecord?.assessment_status === 'interrupted' && <p>{testResults.length} evaluated responses were retained. No final test score was assigned.</p>}
             {resultReviewError && <p role="alert" style={{ color: C.red, fontWeight: 700 }}>{resultReviewError}</p>}
-            <p style={{ color: C.muted }}>This independent test was completed without help during the test. Partial answers receive half a point; only correct answers establish independent mastery evidence. Facilitator changes are recorded separately.</p>
+            {!concludedRecord && <p style={{ color: C.muted }}>This independent test was completed without help during the test. Partial answers receive half a point; only correct answers establish independent mastery evidence. Facilitator changes are recorded separately.</p>}
           </div>
         </main>
         <footer style={{ flexShrink: 0, padding: '10px 16px', borderTop: `1px solid ${C.border}`, background: C.bg, textAlign: 'right' }}>
@@ -2813,7 +3016,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
   }
 
   const isAssessment = phase === 'test'
-  const lessonInteractionHeld = Boolean(lineHelpTarget) || lineHelpBusy
+  const lessonInteractionHeld = Boolean(lineHelpTarget) || lineHelpBusy || conclusionOpen
   const structuredMathPresented = Boolean(activeMathSpec && !questionPending && !introTeaching)
   const activeMathTranscriptContent = phase === 'active' ? (
     <div data-slate-active-math-transcript-tail style={{ marginTop: 12, paddingTop: 8 }}>
@@ -2999,9 +3202,29 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
           </div>
           <button type="button" onClick={toggleSpeech} aria-pressed={!soundOn} style={{ padding: '7px 10px', cursor: 'pointer' }}>{soundOn ? 'SPEECH ON' : 'SPEECH OFF'}</button>
           {speechRecoveryNeeded && soundOn && <button type="button" onClick={retrySpeech} aria-label="Replay Mr. Slate's voice" style={{ padding: '7px 10px', cursor: 'pointer', fontWeight: 800, color: C.accent }}>REPLAY VOICE</button>}
+          {(phase === 'active' || (phase === 'test' && liftoff?.assessmentPlan)) && <button type="button" disabled={busy || exiting || lineHelpBusy} onClick={() => void openConclusionReview()} style={{ padding: '7px 10px', opacity: 0.8 }}>{liftoff?.reviewRecommendation ? 'FACILITATOR: REVIEW RECOMMENDED' : 'FACILITATOR: REVIEW ATTEMPT'}</button>}
           <button type="button" onClick={() => void handleExit()} disabled={busy || exiting || lineHelpBusy} aria-label="Exit Mr. Slate Liftoff" style={{ padding: '7px 10px', cursor: busy || exiting || lineHelpBusy ? 'not-allowed' : 'pointer', fontWeight: 800 }}>{exiting ? 'SAVING...' : 'EXIT'}</button>
         </div>
       </header>
+      {conclusionOpen && <div role="dialog" aria-modal="true" aria-label="Review instructional attempt" style={{ position: 'fixed', inset: 0, zIndex: 2000, background: 'rgba(0,0,0,.75)', display: 'grid', placeItems: 'center', padding: 16 }}>
+        <section style={{ width: 'min(650px, 100%)', maxHeight: '90dvh', overflowY: 'auto', background: C.surface, border: '1px solid ' + C.border, borderRadius: 10, padding: 20 }}>
+          <h2>Review this attempt</h2>
+          <p>Decide what is educationally useful now. Ending the attempt will not mark the full lesson mastered.</p>
+          {liftoff?.reviewRecommendation && <div><strong>Mr. Slate recommends reviewing the approach</strong><p>{liftoff.reviewRecommendation.remainingUncertainty}</p><p>{liftoff.reviewRecommendation.recommendedNextStep}</p><p>Evidence: turns {liftoff.reviewRecommendation.citedTurns.join(', ')}</p></div>}
+          {(liftoff?.components || []).filter(c => c.essential !== false).map(c => <div key={c.id} style={{ padding: '6px 0', borderBottom: '1px solid ' + C.border }}><strong>{c.name}</strong> — {c.verification?.active ? 'Needs verification' : c.evidenceState}{liftoff.facilitatorFulfillments?.[c.id] ? ' (facilitator approved)' : ''}</div>)}
+          <details style={{ margin: '12px 0' }}><summary>Instructional evidence and approaches</summary>
+            {(liftoff?.trace || []).filter(t => t.answeredProblem).slice(-12).map((t, index) => <p key={index}>Turn {t.turn}: {t.answeredProblem.prompt} — {t.diagnosis}: {t.evidence}</p>)}
+          </details>
+          <label>Next-step note (optional)<textarea value={conclusionNote} onChange={e => setConclusionNote(e.target.value)} maxLength={2000} rows={3} style={{ width: '100%' }} disabled={busy} /></label>
+          {conclusionError && <p role="alert" style={{ color: C.red }}>{conclusionError}</p>}
+          <div style={{ display: 'grid', gap: 8 }}>
+            <button disabled={busy} onClick={() => { conclusionPinRef.current = null; setConclusionOpen(false) }}>Continue {phase === 'test' ? 'assessment' : 'teaching'}</button>
+            <button disabled={busy} onClick={() => void decideConclusion('pause')}>Pause and resume later</button>
+            {phase === 'active' && !liftoff?.assessmentPlan && <button disabled={busy || !buildSlateAssessmentPlan(liftoff).selectedObjectiveIds.length} onClick={() => void decideConclusion('selected')}>Assess ready objectives ({buildSlateAssessmentPlan(liftoff).selectedObjectiveIds.length})</button>}
+            <button disabled={busy} onClick={() => void decideConclusion('conclude')}>{liftoff?.assessmentPlan ? 'Conclude interrupted assessment' : 'Conclude without a test'}</button>
+          </div>
+        </section>
+      </div>}
       {exitError && <div role="alert" style={{ padding: '8px 18px', color: C.red, fontSize: 12 }}>{exitError}</div>}
 
       {(phase === 'active' || phase === 'test') && sonomaKeyboard.active?.layout === 'math' && sonomaKeyboard.workspacePortal && createPortal(

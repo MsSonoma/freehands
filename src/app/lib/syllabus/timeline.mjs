@@ -261,6 +261,7 @@ export function weeklyPatternCapacity(pattern, day) {
 }
 
 export function syllabusItemState({ item, today = new Date().toISOString().slice(0, 10), hasProgress = false }) {
+  if (item?.actual_kind === 'concluded') return 'concluded_historical'
   if (item?.actual_kind === 'completed') return 'completed_historical'
   if (hasProgress || item?.actual_kind === 'in_progress') return 'in_progress'
   if (item?.actual_kind === 'incomplete') return 'incomplete_historical'
@@ -273,6 +274,7 @@ export function syllabusItemState({ item, today = new Date().toISOString().slice
 
 export function syllabusItemActions({ role, state, hasLessonArtifact = false, readinessState = 'saved', isScheduled = false, isToday = false }) {
   if (role === 'learner') {
+    if (state === 'concluded_historical') return [{ id: 'view', label: 'View attempt' }]
     if (state === 'completed_historical') return [{ id: 'review', label: 'View / Review' }, { id: 'repeat', label: 'Try again', requires_pin: true }]
     if (state === 'needs_placement') return [{ id: 'view', label: 'View' }]
     if (!hasLessonArtifact) return [{ id: 'view', label: 'View' }]
@@ -281,6 +283,7 @@ export function syllabusItemActions({ role, state, hasLessonArtifact = false, re
     return [{ id: 'view', label: 'View' }, { id: 'execute', label: state === 'incomplete_historical' ? 'Retry' : 'Start', requires_pin: true }]
   }
   if (role !== 'facilitator') return []
+  if (state === 'concluded_historical') return [{ id: 'view', label: 'View attempt' }, { id: 'history', label: 'Review history' }]
   if (state === 'completed_historical') return [
     { id: 'view', label: 'View' }, { id: 'history', label: 'Review history' }, { id: 'repeat', label: 'Retry lesson', requires_pin: true },
   ]
@@ -309,7 +312,7 @@ export function syllabusItemActionsFor({ item, ...actionContext }) {
     ? [{ id: 'edit_concept', label: 'Edit concept' }, { id: 'use_existing', label: 'Use existing lesson' }, { id: 'materialize', label: 'Generate lesson' }]
     : [{ id: 'use_existing', label: 'Use existing lesson' }, { id: 'materialize', label: 'Generate lesson' }]
   const actions = syllabusItemActions(actionContext)
-  if ((item?.item_type || 'lesson') !== 'lesson') return actions
+  if ((item?.item_type || 'lesson') !== 'lesson' || item?.actual_kind === 'concluded') return actions
   if (actionContext.role === 'learner' && actionContext.hasLessonArtifact) return [...actions, { id: 'practice_slate', label: 'Start Daily Review' }]
   if (actionContext.role === 'facilitator' && item?.lesson_key && item?.historical_record !== true) {
     return [...actions, { id: 'schedule_slate', label: 'Schedule Daily Review' }]

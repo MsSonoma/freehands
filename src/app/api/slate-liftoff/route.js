@@ -12,6 +12,8 @@ import {
   normalizeLiftoffComponentMap,
 } from '@/app/lib/slateLiftoff.mjs'
 import { observeSlateMathWorking, verifySlateMathSubmission } from '@/app/lib/slateMath.mjs'
+import { buildSlateAssessmentPlan } from '@/app/lib/slateConclusion.mjs'
+import { slateConclusionContext } from '@/app/lib/slateConclusion.server.mjs'
 import { validateSlateTestAlignment } from '@/app/lib/slateTestAlignment.mjs'
 import { validateSlateCognitiveDemand } from '@/app/lib/slateCognitiveDemand.mjs'
 import { isSlateLineHelpDuplicate, safeSlateLineHelpHistory } from '@/app/lib/slateLineHelp.mjs'
@@ -207,13 +209,13 @@ function slateIndependentItemKey(item) {
 
 function prepareTestPrompt(lesson, state) {
   const components = (Array.isArray(state?.components) ? state.components : [])
-    .filter(component => component?.essential !== false)
+    .filter(component => component?.essential !== false && (!state.assessmentPlan || state.assessmentPlan.selectedObjectiveIds.includes(component.id)))
     .map(component => ({ id: component.id, name: component.name, description: component.description }))
   const priorProblems = (Array.isArray(state?.problemHistory) ? state.problemHistory : [])
     .map(problem => problem?.prompt).filter(Boolean).slice(-40)
   const count = Math.max(6, components.length)
   return `You prepare an INDEPENDENT, HELD-OUT written test for Mr. Slate.
-The lesson has already been taught. The application, not you, controls progression and grading.
+The application, not you, controls progression and grading. Assess only the listed objectives, not any other lesson content. For selected-objective tests, do not require deferred skills.
 
 ${buildLearnerLanguageGuidance({ grade: lesson?.grade || lesson?.gradeLevel })}
 
@@ -323,6 +325,7 @@ Important:
 - Keep a follow-up focused even when the overall objective requires integration. Ask for an unaided varied application when evidence from guided or segmented turns is not yet sufficient for independent release.
 - If failure is ambiguous because too many unsupported components were active, isolate rather than pretending to know the cause.
 - If a prerequisite calculation fails but the target reasoning is intact, support the prerequisite and keep interrogating the target.
+- If recorded instructionalEffort shows distinct approaches and a fresh check without meaningful improvement, optionally provide reviewRecommendation with affectedComponentIds, citedTurns (actual answered turn numbers), remainingUncertainty, recommendedNextStep. This is an advisory for the facilitator only. Keep sessionDecision continue and provide a valid fresh nextAction in case the facilitator continues. Never recommend closure merely because a learner is slow, asks to stop, or because of a failed system request.
 - "procedure_released" is only a request to the application. The application will reject release unless every essential component is independent and both integration and variation have been confirmed.
 - For probe, reprobe, isolate, or integrate, nextAction must contain a problem object with prompt and deterministic instanceKey.
 - The next problem must not repeat the current problem or any recentProblemHistory item. Same underlying quantities and relationships means the same instance even if reworded.
@@ -366,7 +369,8 @@ Return exactly:
     "wordingProbe": { "mode": "standard|variant|anchor_recovery", "anchorSource": "discovered|facilitator|none" },
     "reason": "why this next absence or restoration of help is useful"
   },
-  "sessionDecision": "continue|procedure_released"
+  "sessionDecision": "continue|procedure_released",
+  "reviewRecommendation": null
 }
 
 LESSON:
@@ -540,6 +544,12 @@ function validateTurnPayload(parsed, componentIds) {
     variationEvidence: parsed?.variationEvidence === true,
     nextAction,
     sessionDecision: parsed?.sessionDecision === 'procedure_released' ? 'procedure_released' : 'continue',
+    reviewRecommendation: parsed?.reviewRecommendation && typeof parsed.reviewRecommendation === 'object' ? {
+      affectedComponentIds: (Array.isArray(parsed.reviewRecommendation.affectedComponentIds) ? parsed.reviewRecommendation.affectedComponentIds : []).filter(id => componentIds.includes(id)),
+      citedTurns: (Array.isArray(parsed.reviewRecommendation.citedTurns) ? parsed.reviewRecommendation.citedTurns : []).filter(Number.isSafeInteger).slice(-20),
+      remainingUncertainty: clean(parsed.reviewRecommendation.remainingUncertainty, 800),
+      recommendedNextStep: clean(parsed.reviewRecommendation.recommendedNextStep, 800),
+    } : null,
   }
 }
 
@@ -683,8 +693,19 @@ export async function POST(request) {
     }
 
     if (mode === 'prepare_test') {
-      const state = body?.state
-      if (!state || typeof state !== 'object' || !liftoffReleaseReady(state) || state.procedureReleased !== true) {
+      let state = body?.state
+      let selectedContext = null
+      if (body?.selectedAssessment === true) {
+        selectedContext = await slateConclusionContext(request, body, true)
+        const existing = await selectedContext.transact('read')
+        if (existing.record) return NextResponse.json({ error: 'This attempt is already concluded.' }, { status: 409 })
+        if (existing.approved) return NextResponse.json({ ok: true, mode, approved: existing.approved, testItems: existing.approved.test_items })
+        if (!state || !Array.isArray(state.components)) return NextResponse.json({ error: 'No instructional evidence is available.' }, { status: 409 })
+        const plan = buildSlateAssessmentPlan(state)
+        if (!plan.selectedObjectiveIds.length) return NextResponse.json({ error: 'No objectives are independently ready for assessment.' }, { status: 409 })
+        state = { ...state, assessmentPlan: plan }
+      }
+      if (!state || typeof state !== 'object' || (!selectedContext && (!liftoffReleaseReady(state) || state.procedureReleased !== true || state.assessmentPlan))) {
         return NextResponse.json({ error: 'The independent test cannot start before Liftoff has released every essential skill.' }, { status: 409 })
       }
       const safety = classifyConversationSafety('', { educational: true }).classification
@@ -701,10 +722,16 @@ export async function POST(request) {
           const testItems = proposed.filter(item => item && typeof item === 'object' && !Array.isArray(item))
             .map(item => {
               return { ...item, id: slateIndependentItemKey(item),
-                ...(primaryConceptId ? { conceptId: primaryConceptId } : {}) }
+                ...(primaryConceptId && !selectedContext ? { conceptId: primaryConceptId } : {}) }
             })
           const alignment = validateSlateTestAlignment({ lesson, liftoff: state, testItems })
-          if (alignment.ok) return NextResponse.json({ ok: true, mode, testItems })
+          if (alignment.ok) {
+            if (selectedContext) {
+              const saved = await selectedContext.transact('approve', { state, plan: state.assessmentPlan, items: testItems, note: body.note })
+              return NextResponse.json({ ok: true, mode, approved: saved.approved, testItems: saved.approved.test_items })
+            }
+            return NextResponse.json({ ok: true, mode, testItems })
+          }
           validationErrors = alignment.errors
         } else {
           validationErrors = [parsed.error]

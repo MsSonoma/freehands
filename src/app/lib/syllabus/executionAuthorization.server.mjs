@@ -153,7 +153,7 @@ export async function resolveSyllabusExecution({
     ? candidates.filter((item) => item?.placement_kind === 'actual' && clean(item.source_occurrence_id) === requestedOccurrenceId)
     : []
   const sourceInProgress = sourceMatches.filter((item) => item?.actual_kind === 'in_progress')
-  const sourceCompleted = sourceMatches.filter((item) => item?.actual_kind === 'completed')
+  const sourceCompleted = sourceMatches.filter((item) => ['completed', 'concluded'].includes(item?.actual_kind))
   const sourceIncomplete = sourceMatches.filter((item) => item?.actual_kind === 'incomplete')
   const latestActual = (items) => [...items].sort((left, right) => {
     const leftTime = Date.parse(left?.actual_started_date || left?.actual_at || left?.planned_date || '')
@@ -202,7 +202,7 @@ export async function resolveSyllabusExecution({
     throw new SyllabusError('The requested Syllabus occurrence is missing or ambiguous', 403, 'SYLLABUS_OCCURRENCE_REQUIRED')
   }
   const isToday = clean(occurrence.planned_date).slice(0, 10) === calendar.today
-  const completedRepeat = occurrence.actual_kind === 'completed'
+  const completedRepeat = ['completed', 'concluded'].includes(occurrence.actual_kind)
   const instructionalTeacher = normalizeInstructionalTeacher(
     requestedOccurrenceId.startsWith('restart:') && occurrence.placement_kind === 'actual'
       ? occurrence.actual_instructional_teacher

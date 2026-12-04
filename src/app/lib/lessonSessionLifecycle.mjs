@@ -1,4 +1,4 @@
-const EXPLICIT_LIFECYCLE_TYPES = new Set(['completed', 'incomplete', 'restarted', 'exited'])
+const EXPLICIT_LIFECYCLE_TYPES = new Set(['completed', 'incomplete', 'restarted', 'exited', 'concluded'])
 
 function clean(value) {
   return String(value || '').trim().toLowerCase()
@@ -26,18 +26,19 @@ export function resolveLessonSessionLifecycle(session = {}, events = []) {
   const eventType = clean(event?.event_type)
   if (eventType) {
     return {
-      status: eventType === 'completed' ? 'completed' : 'incomplete',
+      status: eventType === 'concluded' ? 'concluded' : eventType === 'completed' ? 'completed' : 'incomplete',
       event,
       occurredAt: event?.occurred_at || session?.ended_at || session?.started_at || null,
       legacyFallback: false,
     }
   }
   if (session?.ended_at) {
+    if (session.ended_reason === 'concluded') return { status: 'concluded', event: null, occurredAt: session.ended_at, legacyFallback: false }
     return { status: 'completed', event: null, occurredAt: session.ended_at, legacyFallback: true }
   }
   return { status: 'in-progress', event: null, occurredAt: session?.started_at || null, legacyFallback: false }
 }
 
 export function lifecycleEventActualKind(eventType) {
-  return clean(eventType) === 'completed' ? 'completed' : 'incomplete'
+  return clean(eventType) === 'concluded' ? 'concluded' : clean(eventType) === 'completed' ? 'completed' : 'incomplete'
 }

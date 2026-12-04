@@ -103,6 +103,7 @@ function monthItemTitle(item = {}) {
 function monthItemStatus(item = {}) {
   if (isReviewProjectionItem(item) || item.item_type === 'slate_assignment') return reviewCardStatus(item)
   if (isUngeneratedSyllabusLesson(item)) return lessonGenerationPresentation(item).label
+  if (item.actual_kind === 'concluded') return 'incomplete'
   if (item.actual_kind === 'completed' || item.historical_record === true) return 'completed'
   if (item.actual_kind === 'in_progress') return 'in progress'
   if (item.actual_kind === 'incomplete') return 'incomplete'
@@ -315,7 +316,7 @@ export default function SyllabusDocument({
     const lessonSnapshot = lessonState(item) || {}
     const currentLesson = {
       ...lessonSnapshot,
-      hasProgress: item.actual_kind === 'in_progress' ? true : item.actual_kind === 'completed' ? false : Boolean(lessonSnapshot.hasProgress),
+      hasProgress: item.actual_kind === 'in_progress' ? true : ['completed', 'concluded'].includes(item.actual_kind) ? false : Boolean(lessonSnapshot.hasProgress),
     }
     const state = syllabusItemState({ item, today, hasProgress: currentLesson.hasProgress })
     const occurrenceKey = item.occurrence_id || item.id || `${item.lineage_id}-${item.planned_date}`
@@ -342,7 +343,7 @@ export default function SyllabusDocument({
     const lessonSnapshot = lessonState(match) || {}
     const currentLesson = {
       ...lessonSnapshot,
-      hasProgress: match.actual_kind === 'in_progress' ? true : match.actual_kind === 'completed' ? false : Boolean(lessonSnapshot.hasProgress),
+      hasProgress: match.actual_kind === 'in_progress' ? true : ['completed', 'concluded'].includes(match.actual_kind) ? false : Boolean(lessonSnapshot.hasProgress),
     }
     const state = syllabusItemState({ item: match, today, hasProgress: currentLesson.hasProgress })
     const occurrenceKey = match.occurrence_id || match.id || `${match.lineage_id}-${match.planned_date}`
@@ -496,7 +497,7 @@ export default function SyllabusDocument({
             const lessonSnapshot = lessonState(item) || {}
             const currentLesson = {
               ...lessonSnapshot,
-              hasProgress: item.actual_kind === 'in_progress' ? true : item.actual_kind === 'completed' ? false : Boolean(lessonSnapshot.hasProgress),
+              hasProgress: item.actual_kind === 'in_progress' ? true : ['completed', 'concluded'].includes(item.actual_kind) ? false : Boolean(lessonSnapshot.hasProgress),
             }
             const state = syllabusItemState({ item, today, hasProgress: currentLesson.hasProgress })
             const occurrenceKey = item.occurrence_id || item.id || `${item.lineage_id}-${item.planned_date}`
@@ -533,6 +534,7 @@ export default function SyllabusDocument({
                   {item.placement_kind === 'inferred' && <span className={styles.placementLabel}>Provisional weekly-pattern placement</span>}
                   {item.needs_placement && <span className={styles.placementLabel}>{role === 'facilitator' ? 'Needs placement' : 'Timing to be confirmed'}</span>}
                   {item.actual_kind === 'incomplete' && <span className={styles.placementLabel}>Incomplete</span>}
+                  {item.actual_kind === 'concluded' && <span className={styles.placementLabel}>Concluded - learning unresolved</span>}
                   {item.capacity_conflict && <span className={styles.placementLabel}>Manual capacity exception</span>}
                   {item.requires_facilitator_carry && item.is_overdue_intent && <span className={styles.placementLabel}>Needs facilitator carry from {prettyDate(item.original_placement_date, { month: 'short', day: 'numeric' })}</span>}
                   {item.origin === 'mastery_reforecast' && <span className={styles.statusLabel}>Mastery follow-up</span>}
