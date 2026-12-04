@@ -486,6 +486,7 @@ export class AudioEngine {
       // Start video when audio play succeeds (more reliable than onplay event)
       if (playPromise && playPromise.then) {
         playPromise.then(() => {
+          if (!audio.muted) { try { options.onAudibleStart?.(); } catch {} }
           this.#startVideo();
         }).catch(reject);
       } else {
@@ -539,6 +540,7 @@ export class AudioEngine {
         
         // Start playback
         source.start(0, offset);
+        if (!this.#isMuted) { try { options.onAudibleStart?.(); } catch {} }
         this.#startVideo();
         
         // Schedule captions

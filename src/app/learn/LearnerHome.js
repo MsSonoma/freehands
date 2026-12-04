@@ -27,6 +27,7 @@ import {
   isDemoLearnerId,
   shouldAutoShowLearnerTutorial,
 } from '@/app/learn/demoLearner.mjs'
+import { noteLessonOpeningTap } from '@/app/lib/lessonOpeningTelemetry.js'
 import { buildInstructionalSessionRoute, instructionalTeacherLabel, normalizeInstructionalTeacher } from '@/app/lib/syllabus/instructionalTeacher.mjs'
 import { authorizeProtectedOccurrence, prepareProtectedBrowserSessionForOccurrence } from '@/app/lib/syllabus/executionClient.js'
 import { instructionalTeacherForOccurrence } from '@/app/lib/syllabus/occurrenceTeacher.mjs'
@@ -733,6 +734,7 @@ function LessonsPageInner(){
         return
       }
     }
+    if (!isDemoLesson) noteLessonOpeningTap(currentTeacher)
     if (currentTeacher === 'webb') {
       setSessionLoading(true)
       const lessonKey = `${subject}/${fileBaseName}`

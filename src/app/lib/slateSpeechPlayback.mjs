@@ -13,6 +13,7 @@ export function playSlateSpeechUntilEnd(audio, {
   bufferingTimeoutMs = 45000,
   stallTimeoutMs = 20000,
   checkIntervalMs = 500,
+  onStarted = null,
   gestureTarget = typeof document !== 'undefined' ? document : null,
 } = {}) {
   if (!audio || typeof audio.play !== 'function' || typeof audio.addEventListener !== 'function') {
@@ -25,6 +26,7 @@ export function playSlateSpeechUntilEnd(audio, {
   return new Promise((resolve) => {
     let finished = false
     let started = false
+    let startReported = false
     let playPending = false
     let awaitingGesture = false
     let abortedPlayRetries = 0
@@ -54,6 +56,10 @@ export function playSlateSpeechUntilEnd(audio, {
     const markStarted = () => {
       if (finished) return
       started = true
+      if (!startReported) {
+        startReported = true
+        if (!audio.muted) { try { onStarted?.() } catch {} }
+      }
       awaitingGesture = false
       removeGestures()
       lastProgressAt = Date.now()

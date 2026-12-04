@@ -1,5 +1,9 @@
 # Lesson Assessment Architecture
 
+## First spoken line timing
+
+Measure fresh openings separately: Sonoma baseline uses scripted text, Sonoma discussion can request objectives and an overview concurrently, Slate prepares Liftoff, and Webb prepares objectives before its greeting. Measure first speech synthesis, time after its audio is ready, and successful browser playback rather than captions or animated video. The durations of simultaneous operations must not be added. Report failed or muted openings separately and do not mix refreshed/resumed sessions with new ones.
+
 ## Sonoma speech requests
 
 Foreground playback and speculative prefetch share one exact-text in-flight synthesis and a ten-item browser memory cache. Keep casing because it can change how acronyms are pronounced. Only two speculative requests may run at once; immediate playback skips that limit. A speculative failure adds no retry or warm-up calls, and later playback may retry. No server audio cache or durable retention.

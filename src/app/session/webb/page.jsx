@@ -41,6 +41,7 @@ import { postSavedJudgment, SAVED_ANSWER_RETRY_MESSAGE } from '@/app/lib/assessm
 import { normalizeFacilitatorQuestionCandidate } from '@/app/lib/facilitatorOverrideQuestion.mjs'
 import { endLessonSession } from '@/app/lib/sessionTracking'
 import { useSessionTracking } from '@/app/hooks/useSessionTracking'
+import { beginLessonOpeningTelemetry } from '@/app/lib/lessonOpeningTelemetry.js'
 import { getProtectedBrowserSessionId, loadOwnedInstructionalLesson, startProtectedInstructionalSession } from '@/app/lib/syllabus/executionClient'
 import { MasteryEvidenceClient } from '@/app/lib/masteryEvidence/client.js'
 import { ASSESSMENT_ROLES } from '@/app/lib/masteryEvidence/assessmentIsolation.js'
@@ -181,6 +182,10 @@ function WebbPageInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const sonomaKeyboard = useSonomaKeyboard()
+  const openingMountTimeRef = useRef(typeof window !== 'undefined' ? performance.now() : undefined)
+  const openingTelemetryRef = useRef(null)
+  const ttsOpeningProbeRef = useRef(null)
+  useEffect(() => () => openingTelemetryRef.current?.cancel(), [])
   const routeLearnerId = searchParams?.get('learnerId') || ''
   const routeOccurrenceId = searchParams?.get('occurrenceId') || ''
   const routeSubject = searchParams?.get('subject') || ''
@@ -1015,14 +1020,18 @@ function WebbPageInner() {
     if (!text) return
     ttsBusyRef.current = true
     const gen = ttsGenRef.current  // capture before async gap; checked after fetch
+    const openingProbe = ttsOpeningProbeRef.current?.gen === gen ? ttsOpeningProbeRef.current.probe : null
+    if (openingProbe) ttsOpeningProbeRef.current = null
     if (!isMutedRef.current) {
       try {
-        const res = await fetch('/api/webb-tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text }),
-        })
-        const data = await res.json()
+        const requestAudio = async () => {
+          const res = await fetch('/api/webb-tts', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text }),
+          })
+          return res.json()
+        }
+        const data = await (openingProbe ? openingProbe.span('synthesisMs', requestAudio) : requestAudio())
         const audioUrl = data.audio
         if (audioUrl && !isMutedRef.current && ttsGenRef.current === gen) {
           await new Promise((resolve) => {
@@ -1040,6 +1049,10 @@ function WebbPageInner() {
             }
             audio.onended = done
             audio.onerror = done
+            openingProbe?.playRequested()
+            if (openingProbe) audio.addEventListener('playing', () => {
+              if (!isMutedRef.current && ttsGenRef.current === gen) openingProbe.finish('spoken')
+            }, { once: true })
             audio.play().catch(done)
           })
         }
@@ -1048,6 +1061,7 @@ function WebbPageInner() {
         try { if (videoRef.current) videoRef.current.pause() } catch {}
       }
     }
+    openingProbe?.finish('no_audio')
     ttsBusyRef.current = false
     if (ttsQueueRef.current.length > 0) { drainTTSQueue() }
     else {
@@ -1056,13 +1070,14 @@ function WebbPageInner() {
     }
   }
 
-  function speakText(text) {
+  function speakText(text, openingProbe = null) {
     const t = String(text || '').trim()
     if (!t) return
 
     // Mrs. Webb should always speak the newest response. Older queued or currently
     // playing speech becomes stale as soon as a new teacher response exists.
     ttsGenRef.current++
+    ttsOpeningProbeRef.current = openingProbe ? { gen: ttsGenRef.current, probe: openingProbe } : null
     ttsQueueRef.current = [t]
 
     const currentAudio = ttsCurrentRef.current
@@ -1108,7 +1123,7 @@ function WebbPageInner() {
   }
 
   // ── Transcript helpers ────────────────────────────────────────────────
-  function addMsg(text, meta = {}) {
+  function addMsg(text, meta = {}, openingProbe = null) {
     const t = String(text || '').trim()
     if (!t) return
     if (meta.kind !== 'pacing' && meta.kind !== 'attention_reminder') webbResponseClock.reset()
@@ -1117,7 +1132,7 @@ function WebbPageInner() {
       setActiveIndex(next.length - 1)
       return next
     })
-    speakText(t)
+    speakText(t, openingProbe)
   }
 
   function addStudentLine(text) {
@@ -2612,6 +2627,10 @@ function WebbPageInner() {
     announcedNotesRef.current = new Set()
     retryTurnRef.current = null
     setStartupError('')
+    openingTelemetryRef.current?.cancel()
+    const openingProbe = forceNew ? null : beginLessonOpeningTelemetry('webb', { directAt: openingMountTimeRef.current })
+    openingTelemetryRef.current = openingProbe
+    openingProbe?.setKind('greeting')
     setStartupStatus('Preparing the lesson...')
     setCheckError('')
     setStorageError('')
@@ -2676,12 +2695,13 @@ function WebbPageInner() {
     let startupObjectiveClues
     let startupCompositionBlueprint
     try {
-      startupObjectives = await generateObjectives(lesson, {
+      const prepareObjectives = () => generateObjectives(lesson, {
         shouldContinue: () => run === runGenerationRef.current,
         onRetry: () => {
           if (run === runGenerationRef.current) setStartupStatus('Still preparing the lesson...')
         },
       })
+      startupObjectives = await (openingProbe ? openingProbe.span('planningMs', prepareObjectives) : prepareObjectives())
       startupObjectiveClues = startupObjectives.clues || startupObjectives.map((_, index) => `Goal ${index + 1}`)
       startupCompositionBlueprint = startupObjectives.blueprint || null
       if (run !== runGenerationRef.current) return
@@ -2731,22 +2751,24 @@ function WebbPageInner() {
     if (run !== runGenerationRef.current || webbExecutionFencedRef.current) return
     // Get Mrs. Webb's opening greeting
     try {
-      const res = await fetch('/api/webb-chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: [], lesson, remainingObjectives: startupObjectives }),
-      })
-      const data = await res.json()
+      const requestOpening = async () => {
+        const res = await fetch('/api/webb-chat', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ messages: [], lesson, remainingObjectives: startupObjectives }),
+        })
+        return res.json()
+      }
+      const data = await (openingProbe ? openingProbe.span('responseMs', requestOpening) : requestOpening())
       const reply = data.reply || `Hi! I'm Mrs. Webb. Today we're exploring "${lesson.title}". What do you already know about this topic?`
       if (run !== runGenerationRef.current || webbExecutionFencedRef.current) return
       const firstMsg = objectivePromptMessage(reply, 0, startupObjectives[0], data.objectivePrompt)
       setChatMessages([firstMsg])
-      addMsg(reply)
+      addMsg(reply, {}, openingProbe)
     } catch {
       if (run !== runGenerationRef.current || webbExecutionFencedRef.current) return
       const fallback = `Hi! I'm Mrs. Webb. Let's explore "${lesson.title}" together! What do you already know?`
       setChatMessages([{ role: 'assistant', content: fallback }])
-      addMsg(fallback)
+      addMsg(fallback, {}, openingProbe)
     }
 
     if (run !== runGenerationRef.current || webbExecutionFencedRef.current) return

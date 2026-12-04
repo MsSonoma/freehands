@@ -47,6 +47,7 @@ export class DiscussionPhase {
   #lessonTitle    = '';
   #lessonData     = null;
   #grade          = '';
+  #openingProbe = null;
 
   // 'idle'|'prefetching'|'ready'|'playing-overview'|'playing-vocab'|'chatting'|'awaiting-response'|'complete'
   #state             = 'idle';
@@ -84,6 +85,7 @@ export class DiscussionPhase {
     this.#lessonData  = buildInstructionalLessonView(options.lessonData) || null;
     this.#grade       = options.grade       || '';
     this.openingGreetingAlreadyPlayed = Boolean(options.openingGreetingAlreadyPlayed);
+    this.#openingProbe = options.openingProbe || null;
 
     if (!this.#audioEngine) throw new Error('DiscussionPhase requires audioEngine');
     if (!this.#eventBus)    throw new Error('DiscussionPhase requires eventBus');
@@ -173,9 +175,12 @@ export class DiscussionPhase {
     }
 
     // Fresh introductions and sentence-level playback resumes still need their audio.
+    const probe = this.#openingProbe;
+    probe?.setKind('discussion');
+    const timed = (field, work) => probe ? probe.span(field, work) : work();
     const [, overviewText] = await Promise.all([
-      this.#objectives.length ? Promise.resolve() : this.#fetchObjectives(),
-      this.#fetchOverviewText(),
+      this.#objectives.length ? Promise.resolve() : timed('planningMs', () => this.#fetchObjectives()),
+      timed('responseMs', () => this.#fetchOverviewText()),
     ]);
 
     if (this.#destroyed) return;
@@ -209,7 +214,7 @@ export class DiscussionPhase {
     await Promise.all(allItems.map(async ({ key, text }) => {
       if (this.#destroyed) return;
       try {
-        const audio = await fetchTTS(text);
+        const audio = await (key === 'ov:0' ? timed('synthesisMs', () => fetchTTS(text)) : fetchTTS(text));
         this.#sentenceAudios.set(key, audio);
       } catch {}
     }));
@@ -854,10 +859,12 @@ export class DiscussionPhase {
       this.#waitingForNext = true;
       this.#emitSentenceChange(key);
     });
-    this.#audioEngine.playAudio(audio || '', [text]).catch(() => {
+    const probe = key === 'ov:0' ? this.#openingProbe : null;
+    probe?.playRequested();
+    this.#audioEngine.playAudio(audio || '', [text], 0, { onAudibleStart: () => probe?.finish('spoken') }).catch(() => {
       this.#removeAudioEndListener();
       if (!this.#destroyed) { this.#waitingForNext = true; this.#emitSentenceChange(key); }
-    });
+    }).finally(() => probe?.finish('no_audio'));
   }
 
   #getNextKey(key) {

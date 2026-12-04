@@ -1,3 +1,4 @@
+2026-12-04T02:02:14Z | Codex | Separate setup, model, synthesis and audio-start timing without student fields. [#api-routes: temporary metrics] [#lesson-assessment-architecture: first voice]
 2026-12-04T01:54:45Z | Codex | Cut duplicate speech, Mentor polling payload, catalog downloads, and serial reads. [#api-routes: request efficiency] [#mr-mentor-sessions: status] [#lesson-assessment-architecture: speech]
 2026-12-04T01:41:16Z | Codex | Streamline protected lesson startup and exact file reads without changing resume or teacher gates. [#api-routes: exact lesson read] [#lesson-assessment-architecture: startup]
 2026-12-04T01:31:02Z | Codex | Paint Syllabus lesson rows before review enrichment; fetch historical detail on navigation and record load timings. [#syllabus-timeline: staged read, deferred reviews, older history, first-week paint]

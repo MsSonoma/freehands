@@ -1,5 +1,9 @@
 # API Routes
 
+## Temporary first-voice timing
+
+POST /api/lesson-opening-metrics accepts signed-in, strictly allowlisted first-opening timings until 2026-12-11 UTC. Logs contain only the teacher, path category, launch category, audio outcome, and durations rounded to 50 ms. Do not record lesson text, identity, IDs, prompts, transcripts, URLs, user agents, or audio. Reporting runs after actual playback starts (or audio is unavailable) and cannot delay a lesson. Existing Vercel log retention applies. Guard the body size and keep the endpoint and client collection disabled after the expiry.
+
 ## Request efficiency review
 
 The December 2026 static pass enumerated 138 route handlers and scanned app code for fetch, database, storage, auth, and polling sites. The inventory covers learner and facilitator flows, all teachers, Mentor, media, evidence, billing, portfolio, and administration; static matches are not network measurements. Current contracts:

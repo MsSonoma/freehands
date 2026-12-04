@@ -248,6 +248,7 @@
   "api-routes": {
     "file": "api-routes.md",
     "systems": [
+      "first spoken line timing",
       "owner-scoped versioned catalog metadata",
       "parallel billing summary",
       "sparse history alias reads",
@@ -287,7 +288,7 @@
       "/api/visual-aids",
       "/api/content-safety"
     ],
-    "last_updated": "2026-12-04T01:54:45Z",
+    "last_updated": "2026-12-04T02:02:14Z",
     "status": "canonical"
   },
   "mastery-evidence": {
@@ -634,6 +635,7 @@
   "lesson-assessment-architecture": {
     "file": "lesson-assessment-architecture.md",
     "systems": [
+      "first spoken line timing",
       "shared Sonoma speech requests",
       "bounded audio speculation",
       "parallel lesson startup",
@@ -655,7 +657,7 @@
       "saved-answer retry",
       "ungraded evaluator outage"
     ],
-    "last_updated": "2026-12-04T01:54:45Z",
+    "last_updated": "2026-12-04T02:02:14Z",
     "status": "canonical"
   },
   "session-takeover": {

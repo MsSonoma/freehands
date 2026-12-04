@@ -21,6 +21,7 @@ import { Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'rea
 import { useSearchParams, useRouter } from 'next/navigation';
 import jsPDF from 'jspdf';
 import { getSupabaseClient } from '@/app/lib/supabaseClient';
+import { beginLessonOpeningTelemetry } from '@/app/lib/lessonOpeningTelemetry.js'
 import { getProtectedBrowserSessionId } from '@/app/lib/syllabus/executionClient';
 import { getLearner } from '@/app/facilitator/learners/clientApi';
 import { subscribeLearnerSettingsPatches } from '@/app/lib/learnerSettingsBus';
@@ -695,6 +696,9 @@ function SessionPageV2Inner() {
   const resumePhaseRef = useRef(null);
   const deferClosingStartUntilAudioEndRef = useRef(false);
   
+  const lessonOpeningProbeRef = useRef(null);
+  const lessonMountTimeRef = useRef(typeof window !== 'undefined' ? performance.now() : undefined);
+  useEffect(() => () => lessonOpeningProbeRef.current?.cancel(), []);
   const [lessonData, setLessonData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -5966,6 +5970,7 @@ function SessionPageV2Inner() {
       learnerName: learnerName,
       lessonTitle: lessonTitle,
       openingGreetingAlreadyPlayed: startDiscussionAfterBaselineRef.current,
+      openingProbe: isDiscussionResume ? null : lessonOpeningProbeRef.current,
       lessonData: instructionalLessonView || lessonData,
       grade: (learnerProfile?.grade || lessonData?.grade || '').toString(),
       // Resume: pass saved conversation history so the overview is skipped
@@ -7770,14 +7775,20 @@ function SessionPageV2Inner() {
     };
   }, [lessonId, lessonKey]);
 
-  const speakBaselineText = useCallback(async (text) => {
+  const speakBaselineText = useCallback(async (text, openingProbe = null) => {
     const spoken = String(text || '').trim();
     if (!spoken) return;
     try {
-      const audio = await fetchTTS(spoken);
-      await audioEngineRef.current?.playAudio?.(audio || '', [spoken]);
+      openingProbe?.setKind('baseline');
+      const audio = await (openingProbe ? openingProbe.span('synthesisMs', () => fetchTTS(spoken)) : fetchTTS(spoken));
+      openingProbe?.playRequested();
+      await audioEngineRef.current?.playAudio?.(audio || '', [spoken], 0, {
+        onAudibleStart: () => openingProbe?.finish('spoken'),
+      });
     } catch {
       try { await audioEngineRef.current?.speak?.(spoken); } catch {}
+    } finally {
+      openingProbe?.finish('no_audio');
     }
   }, []);
 
@@ -7840,7 +7851,7 @@ function SessionPageV2Inner() {
     setBaselineState(savedResponses.length === 0 ? 'greeting' : 'awaiting-response');
     if (savedResponses.length === 0) {
       const learnerName = (typeof window !== 'undefined' ? localStorage.getItem('learner_name') : null) || 'friend';
-      await speakBaselineText(`Hello, ${learnerName}. Before we begin our lesson, I have two questions to see what you already know. It's okay if you don't know the answers yet.`);
+      await speakBaselineText(`Hello, ${learnerName}. Before we begin our lesson, I have two questions to see what you already know. It's okay if you don't know the answers yet.`, lessonOpeningProbeRef.current);
     }
     setBaselineState('awaiting-response');
     await presentBaselineItem(startIndex, selectedItems[startIndex], { speak: true });
@@ -8273,11 +8284,13 @@ function SessionPageV2Inner() {
 
     const identity = `${learnerProfile.id || 'demo'}:${lessonKey}:${authorizedOccurrenceId || ''}`;
     if (autoStartedLessonRef.current === identity) return;
+    lessonOpeningProbeRef.current?.cancel();
+    lessonOpeningProbeRef.current = subjectParam === 'demo' ? null : beginLessonOpeningTelemetry('sonoma', { directAt: lessonMountTimeRef.current });
     autoStartedLessonRef.current = identity;
     void handleStartSessionClick();
   }, [executionAuthorization, lessonData, learnerProfile, browserSessionId, lessonKey,
       snapshotLoaded, audioReady, currentPhase, startSessionError, error, showTakeoverDialog,
-      startSessionLoading, resumePhase, authorizedOccurrenceId, handleStartSessionClick]);
+      startSessionLoading, resumePhase, authorizedOccurrenceId, handleStartSessionClick, subjectParam]);
 
   const canShowDiscussionAwardNotice = Boolean(newlyCompletedDiscussionObj &&
     ['awaiting-next', 'awaiting-facilitator-next', 'chatting', 'reply-unavailable', 'awaiting-objective-ack'].includes(discussionState) &&
