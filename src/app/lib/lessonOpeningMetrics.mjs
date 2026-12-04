@@ -1,7 +1,7 @@
 export const OPENING_METRICS_EVENT = 'lesson-opening-perf-v1'
 export const OPENING_METRICS_END = Date.parse('2026-12-11T00:00:00Z')
-const kinds = { sonoma: ['baseline', 'discussion'], slate: ['liftoff'], webb: ['greeting'] }
-const fields = ['setupMs', 'planningMs', 'responseMs', 'synthesisMs', 'audioReadyWaitMs', 'playbackStartMs', 'totalMs']
+const kinds = { sonoma: ['baseline', 'discussion', 'scripted'], slate: ['liftoff'], webb: ['greeting'] }
+const fields = ['setupMs', 'planningMs', 'responseMs', 'synthesisMs', 'clipFetchMs', 'audioReadyWaitMs', 'playbackStartMs', 'totalMs']
 const outcomes = new Set(['spoken', 'no_audio'])
 const starts = new Set(['syllabus', 'direct'])
 const maximum = 180000
@@ -28,15 +28,16 @@ export function createOpeningClock({ teacher, start, startedAt, time, report }) 
   const durations = {}
   const stamp = value => Math.max(0, value - startedAt)
   return {
+    fork() { return createOpeningClock({ teacher, start, startedAt, time, report }) },
     setKind(next) { if (!done && kinds[teacher]?.includes(next)) kind = next },
     async span(field, run) {
-      if (done || !['planningMs', 'responseMs', 'synthesisMs'].includes(field)) return run()
+      if (done || !['planningMs', 'responseMs', 'synthesisMs', 'clipFetchMs'].includes(field)) return run()
       const begun = time()
       firstWork ??= begun
       try { return await run() } finally {
         const end = time()
         durations[field] = end - begun
-        if (field === 'synthesisMs') endTts = end
+        if (field === 'synthesisMs' || field === 'clipFetchMs') endTts = end
       }
     },
     playRequested() { if (!done) playAt ??= time() },

@@ -2,6 +2,8 @@
 
 ## First spoken line timing
 
+For a fresh, already-authorized Sonoma discussion with no prior baseline greeting, play the bundled generic recording while generating objectives and the lesson overview. The script is not an instructional transcript turn and does not start the discussion timer or grant input. Baseline, resumed sessions, and explicit phase jumps do not replay it. Request the first instructional clip as soon as its text is ready, then prepare just the next clip while playing the current one. Neither a later clip nor optional legacy Teaching work blocks the opening. The objective plan still gates instructional playback and chat. Report the prerecorded clip fetch separately from synthesis, and keep its first-voice sample distinct from the generated overview sample.
+
 Measure fresh openings separately: Sonoma baseline uses scripted text, Sonoma discussion can request objectives and an overview concurrently, Slate prepares Liftoff, and Webb prepares objectives before its greeting. Measure first speech synthesis, time after its audio is ready, and successful browser playback rather than captions or animated video. The durations of simultaneous operations must not be added. Report failed or muted openings separately and do not mix refreshed/resumed sessions with new ones.
 
 ## Sonoma speech requests

@@ -52,6 +52,7 @@ import SessionLearnerSettingsOverlay from '@/app/facilitator/learners/components
 import GamesOverlay from '../components/games/GamesOverlay';
 import EventBus from './EventBus';
 import { loadLesson, fetchTTS } from './services';
+import { SONOMA_SCRIPTED_OPENING } from './sonomaScriptedOpening.mjs';
 import { ttsCache } from '../utils/ttsCache';
 import { formatMcOptions, isMultipleChoice, isTrueFalse, formatQuestionForSpeech, ensureQuestionMark } from '../utils/questionFormatting';
 import { buildAcceptableList, judgeAnswer } from './judging';
@@ -824,7 +825,8 @@ function SessionPageV2Inner() {
   const [baselineMessage, setBaselineMessage] = useState('');
   const [baselineSubmitting, setBaselineSubmitting] = useState(false);
   const baselineInstructionTargetRef = useRef(null);
-  const startDiscussionAfterBaselineRef = useRef(false);
+  const baselineGreetingPlayedRef = useRef(false);
+  const freshDiscussionRef = useRef(false);
   const baselineResponsesRef = useRef([]);
   
   const [comprehensionState, setComprehensionState] = useState('idle');
@@ -5969,7 +5971,8 @@ function SessionPageV2Inner() {
       eventBus: eventBusRef.current,
       learnerName: learnerName,
       lessonTitle: lessonTitle,
-      openingGreetingAlreadyPlayed: startDiscussionAfterBaselineRef.current,
+      openingGreetingAlreadyPlayed: baselineGreetingPlayedRef.current,
+      scriptedGreeting: !isDiscussionResume && freshDiscussionRef.current && !baselineGreetingPlayedRef.current ? SONOMA_SCRIPTED_OPENING : null,
       openingProbe: isDiscussionResume ? null : lessonOpeningProbeRef.current,
       lessonData: instructionalLessonView || lessonData,
       grade: (learnerProfile?.grade || lessonData?.grade || '').toString(),
@@ -6043,7 +6046,7 @@ function SessionPageV2Inner() {
       // Every prepared Discussion begins automatically, including timeline jumps.
       // The session start and baseline already enforced authorization and ordering.
       if (data.state === 'ready' && currentPhaseRef.current === 'discussion') {
-        startDiscussionAfterBaselineRef.current = false;
+        baselineGreetingPlayedRef.current = false;
         audioEngineRef.current?.initialize().catch(() => {});
         discussionPhaseRef.current?.start();
       }
@@ -6175,16 +6178,15 @@ function SessionPageV2Inner() {
     
     // Prefetch after registering listeners. Chat resumes without a sentence
     // checkpoint become ready immediately if their saved goal plan is present.
+    freshDiscussionRef.current = false;
     void phase.prefetch();
-    // New lessons and timeline jumps still wait for Begin.
   };
   
   // Start teaching phase
   const startTeachingPhase = () => {
     if (!teachingControllerRef.current) return;
 
-    // Safety net: ensure prefetch is running even if startSession's prefetchAll call was skipped.
-    // prefetchAll() is idempotent — the #prefetchStarted guard prevents double-calls.
+    // Prepare the optional Teaching content only on entry. prefetchAll() is idempotent — the #prefetchStarted guard prevents double-calls.
     try { teachingControllerRef.current.prefetchAll(); } catch {}
 
     const savedTeaching = snapshotServiceRef.current?.snapshot?.phaseData?.teaching || null;
@@ -7529,17 +7531,7 @@ function SessionPageV2Inner() {
   };
 
   const beginInstruction = useCallback(async (target = null) => {
-    // Teaching prefetch is useful for a new lesson, but causes needless AI/TTS
-    // traffic while resuming a later phase. Teaching itself can prefetch on entry.
-    if ((!target || target === 'idle') && teachingControllerRef.current) {
-      try {
-        teachingControllerRef.current.prefetchAll();
-        addEvent('📄 Started background prefetch of teaching content');
-      } catch {
-        // Silent
-      }
-    }
-
+    // Normal Discussion flows directly to Exercise. Teaching prepares only on entry.
     if (target && target !== 'idle') {
       try {
         masteryEvidenceSkipNextPhaseTransitionRef.current = true;
@@ -7850,6 +7842,7 @@ function SessionPageV2Inner() {
     setBaselineMessage("Before we start, I want to see what you already know. It's completely okay if you don't know this yet.");
     setBaselineState(savedResponses.length === 0 ? 'greeting' : 'awaiting-response');
     if (savedResponses.length === 0) {
+      baselineGreetingPlayedRef.current = true;
       const learnerName = (typeof window !== 'undefined' ? localStorage.getItem('learner_name') : null) || 'friend';
       await speakBaselineText(`Hello, ${learnerName}. Before we begin our lesson, I have two questions to see what you already know. It's okay if you don't know the answers yet.`, lessonOpeningProbeRef.current);
     }
@@ -8088,7 +8081,8 @@ function SessionPageV2Inner() {
     const target = normalizeResumePhase(resolvedPhase);
     // The session's initial Begin also authorizes the first discussion start.
     // Do not require a second Begin after the baseline assessment.
-    startDiscussionAfterBaselineRef.current = !target || target === 'idle';
+    baselineGreetingPlayedRef.current = false;
+    freshDiscussionRef.current = !target || target === 'idle';
     let assessmentIsolation = assessmentIsolationRef.current;
     try {
       assessmentIsolation = await resolveAssessmentIsolation();

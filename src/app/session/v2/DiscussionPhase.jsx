@@ -48,6 +48,10 @@ export class DiscussionPhase {
   #lessonData     = null;
   #grade          = '';
   #openingProbe = null;
+  #scriptedGreeting = null;
+  #scriptedPlaying = false;
+  #sentenceRequests = new Map();
+  #sentenceSpeechGeneration = 0;
 
   // 'idle'|'prefetching'|'ready'|'playing-overview'|'playing-vocab'|'chatting'|'awaiting-response'|'complete'
   #state             = 'idle';
@@ -86,6 +90,7 @@ export class DiscussionPhase {
     this.#grade       = options.grade       || '';
     this.openingGreetingAlreadyPlayed = Boolean(options.openingGreetingAlreadyPlayed);
     this.#openingProbe = options.openingProbe || null;
+    this.#scriptedGreeting = options.scriptedGreeting || null;
 
     if (!this.#audioEngine) throw new Error('DiscussionPhase requires audioEngine');
     if (!this.#eventBus)    throw new Error('DiscussionPhase requires eventBus');
@@ -175,13 +180,13 @@ export class DiscussionPhase {
     }
 
     // Fresh introductions and sentence-level playback resumes still need their audio.
+    const useScript = Boolean(this.#scriptedGreeting && !this.openingGreetingAlreadyPlayed && !this.#resumeSentenceKey && !this.#chatHistory.length);
+    const scripted = useScript ? this.#playScriptedGreeting() : Promise.resolve();
     const probe = this.#openingProbe;
     probe?.setKind('discussion');
     const timed = (field, work) => probe ? probe.span(field, work) : work();
-    const [, overviewText] = await Promise.all([
-      this.#objectives.length ? Promise.resolve() : timed('planningMs', () => this.#fetchObjectives()),
-      timed('responseMs', () => this.#fetchOverviewText()),
-    ]);
+    const goalsReady = this.#objectives.length ? Promise.resolve() : timed('planningMs', () => this.#fetchObjectives());
+    const overviewText = await timed('responseMs', () => this.#fetchOverviewText());
 
     if (this.#destroyed) return;
 
@@ -204,22 +209,13 @@ export class DiscussionPhase {
     this.#wordsReminderText = 'Remember, you can always review these terms and get help understanding them with the "words" button.';
     this.#transitionText = `Do you have any questions? What do you already know about ${this.#lessonTitle}?`;
 
-    // Prefetch all TTS audio in parallel
-    const allItems = [
-      ...this.#overviewSentences.map((t, i) => ({ key: `ov:${i}`, text: t })),
-      ...this.#vocabItems.map((v, i) => ({ key: `voc:${i}`, text: `${v.term}: ${v.definition}.` })),
-      ...(this.#vocabItems.length ? [{ key: 'rem:0', text: this.#wordsReminderText }] : []),
-      { key: 'trans:0', text: this.#transitionText },
-    ];
-    await Promise.all(allItems.map(async ({ key, text }) => {
-      if (this.#destroyed) return;
-      try {
-        const audio = await (key === 'ov:0' ? timed('synthesisMs', () => fetchTTS(text)) : fetchTTS(text));
-        this.#sentenceAudios.set(key, audio);
-      } catch {}
-    }));
-
-    if (this.#destroyed) return;
+    // The first needed clip gates the opening, not every future clip.
+    const firstKey = this.#resumeSentenceKey || 'ov:0';
+    const first = this.#prepareSentenceAudio(firstKey);
+    const nextKey = this.#getNextKey(firstKey);
+    if (nextKey) void this.#prepareSentenceAudio(nextKey);
+    await Promise.all([first, scripted, goalsReady]);
+    if (this.#destroyed || this.#state !== 'prefetching') return;
     this.#prefetchDone = true;
     this.#state = 'ready';
     this.#emitStateChange();
@@ -269,6 +265,7 @@ export class DiscussionPhase {
     // Invalidate any pending grader/model request before changing the authoritative
     // objective set; stale AI results cannot replace this educator decision.
     ++this.#submitGen;
+    ++this.#sentenceSpeechGeneration;
     this.#pendingReply = null;
     this.#removeAudioEndListener();
     try { this.#audioEngine.stop(); } catch {}
@@ -647,6 +644,7 @@ export class DiscussionPhase {
   skip() {
     if (this.#state === 'complete') return;
     ++this.#submitGen;
+    ++this.#sentenceSpeechGeneration;
     this.#pendingReply = null;
     this.#replyCheckpoint = null;
     this.#eventBus.emit('discussionReplyStage', null);
@@ -659,6 +657,8 @@ export class DiscussionPhase {
   destroy() {
     this.#destroyed = true;
     ++this.#submitGen;
+    ++this.#sentenceSpeechGeneration;
+    if (this.#scriptedPlaying) { try { this.#audioEngine.stop(); } catch {} }
     this.#pendingReply = null;
     this.#removeAudioEndListener();
     this.#state = 'idle';
@@ -827,7 +827,47 @@ export class DiscussionPhase {
     this.#playSentence('ov:0');
   }
 
-  #playSentence(key, { addToHistory = true } = {}) {
+  async #playScriptedGreeting() {
+    const { text, load } = this.#scriptedGreeting;
+    const probe = this.#openingProbe?.fork();
+    probe?.setKind('scripted');
+    // The script replaces the model's hello but does not enter the durable
+    // transcript, advance a snapshot key, or start the discussion timer.
+    this.openingGreetingAlreadyPlayed = true;
+    try {
+      const audio = await (probe ? probe.span('clipFetchMs', load) : load());
+      if (this.#destroyed || this.#state !== 'prefetching') return;
+      this.#scriptedPlaying = true;
+      probe?.playRequested();
+      const playing = this.#audioEngine.playAudio(audio || '', [text], 0, { onAudibleStart: () => probe?.finish('spoken') });
+      let onEnd;
+      const ended = new Promise(resolve => { onEnd = resolve; this.#audioEngine.on('end', onEnd); });
+      try { await Promise.race([playing, ended]); }
+      finally { this.#audioEngine.off('end', onEnd); }
+    } catch {} finally {
+      this.#scriptedPlaying = false;
+      if (!this.#destroyed) probe?.finish('no_audio');
+    }
+  }
+
+  #prepareSentenceAudio(key) {
+    if (!key) return Promise.resolve(null);
+    if (this.#sentenceAudios.has(key)) return Promise.resolve(this.#sentenceAudios.get(key));
+    if (this.#sentenceRequests.has(key)) return this.#sentenceRequests.get(key);
+    const { text } = this.#getSentenceForKey(key);
+    if (!text || this.#destroyed) return Promise.resolve(null);
+    const load = () => fetchTTS(text);
+    const probe = key === 'ov:0' ? this.#openingProbe : null;
+    const request = (probe ? probe.span('synthesisMs', load) : load()).then(audio => {
+      if (!this.#destroyed) this.#sentenceAudios.set(key, audio);
+      return audio;
+    }).catch(() => null).finally(() => this.#sentenceRequests.delete(key));
+    this.#sentenceRequests.set(key, request);
+    return request;
+  }
+
+  async #playSentence(key, { addToHistory = true } = {}) {
+    const generation = ++this.#sentenceSpeechGeneration;
     this.#waitingForNext = false;
     const { text } = this.#getSentenceForKey(key);
     if (addToHistory) {
@@ -836,7 +876,10 @@ export class DiscussionPhase {
     }
     this.#emitSentenceChange(key);
 
-    const audio = this.#sentenceAudios.get(key) || null;
+    const audio = this.#sentenceAudios.has(key) ? this.#sentenceAudios.get(key) : await this.#prepareSentenceAudio(key);
+    if (this.#destroyed || generation !== this.#sentenceSpeechGeneration) return;
+    const nextKey = this.#getNextKey(key);
+    if (nextKey) void this.#prepareSentenceAudio(nextKey);
 
     if (key === 'trans:0') {
       // Keep the input available immediately, but response pacing begins only
@@ -862,9 +905,11 @@ export class DiscussionPhase {
     const probe = key === 'ov:0' ? this.#openingProbe : null;
     probe?.playRequested();
     this.#audioEngine.playAudio(audio || '', [text], 0, { onAudibleStart: () => probe?.finish('spoken') }).catch(() => {
+      if (this.#destroyed || generation !== this.#sentenceSpeechGeneration) return;
       this.#removeAudioEndListener();
-      if (!this.#destroyed) { this.#waitingForNext = true; this.#emitSentenceChange(key); }
-    }).finally(() => probe?.finish('no_audio'));
+      this.#waitingForNext = true;
+      this.#emitSentenceChange(key);
+    }).finally(() => { if (!this.#destroyed && generation === this.#sentenceSpeechGeneration) probe?.finish('no_audio'); });
   }
 
   #getNextKey(key) {
