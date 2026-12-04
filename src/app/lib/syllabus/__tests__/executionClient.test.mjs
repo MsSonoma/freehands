@@ -109,3 +109,38 @@ test('an already-started Sonoma restart keeps its original tracked browser ID', 
     }
   }
 })
+
+test('Webb can prepare after authorization but session creation waits, including a replaced proof', async () => {
+  const calls=[];
+  let count=0, prepared;
+  const gate=new Promise(resolve => { prepared=resolve; });
+  const task=startProtectedInstructionalSession({
+    learnerId: LEARNER, lessonKey:'generated/legacy.json', instructionalTeacher:'webb',
+    beforeStart: async () => { calls.push('prepare'); await gate; },
+  }, {
+    authorizeProtectedOccurrence: async () => { calls.push('authorize'); return {occurrenceId:LEGACY_OCCURRENCE}; },
+    getProtectedBrowserSessionId: () => 'browser',
+    startLessonSession: async () => {
+      calls.push('start');
+      if (++count === 1) throw Object.assign(new Error('proof replaced'), {code:'SYLLABUS_EXECUTION_DENIED'});
+      return {id:'only created session'};
+    },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls,['authorize','prepare']);
+  prepared();
+  assert.equal((await task).id,'only created session');
+  assert.deepEqual(calls,['authorize','prepare','start','authorize','start']);
+});
+
+test('a denied or abandoned opening cannot proceed to a protected session', async () => {
+  const scope={ learnerId:LEARNER, lessonKey:'generated/legacy.json', instructionalTeacher:'webb' };
+  const noStart={getProtectedBrowserSessionId:()=> 'browser', startLessonSession(){ assert.fail('start not permitted'); }};
+  await assert.rejects(startProtectedInstructionalSession({ ...scope, beforeStart(){ assert.fail('authorization failed'); } }, {
+    ...noStart, authorizeProtectedOccurrence:async()=>{ throw new Error('PIN denied'); },
+  }),/PIN denied/);
+  let waiting=true;
+  await assert.rejects(startProtectedInstructionalSession({
+    ...scope, beforeStart:async()=>{ waiting=false; }, stillCurrent:()=>waiting,
+  },{ ...noStart, authorizeProtectedOccurrence:async()=>({occurrenceId:LEGACY_OCCURRENCE}) }),/cancelled/);
+});

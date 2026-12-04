@@ -136,18 +136,38 @@ export async function authorizeProtectedTakeover({ learnerId, lessonKey, occurre
   if (!response.ok || !result?.ok) throw new Error(result?.error || 'This lesson takeover could not be authorized.')
   return result
 }
-export async function startProtectedInstructionalSession({ learnerId, lessonKey, occurrenceId, instructionalTeacher, requestPin }, deps = {}) {
+export async function startProtectedInstructionalSession({ learnerId, lessonKey, occurrenceId, instructionalTeacher, requestPin, beforeStart, stillCurrent = () => true }, deps = {}) {
   if (!['sonoma', 'webb', 'slate'].includes(instructionalTeacher)) throw new Error('A valid instructional teacher assignment is required.')
   const authorize = deps.authorizeProtectedOccurrence || authorizeProtectedOccurrence
-  const authorization = await authorize({ learnerId, lessonKey, occurrenceId, instructionalTeacher, requestPin }, deps)
+  const requestAuthorization = () => authorize({ learnerId, lessonKey, occurrenceId, instructionalTeacher, requestPin }, deps)
+  let authorization = await requestAuthorization()
+  const assertCurrent = () => { if (!stillCurrent()) throw new Error('Opening was cancelled.') }
+  assertCurrent()
+  // Planning may run after permission but must finish before writing a session.
+  if (beforeStart) await beforeStart()
   const browserSessionId = (deps.getProtectedBrowserSessionId || getProtectedBrowserSessionId)()
   if (!browserSessionId) throw new Error('A secure browser session identity is required.')
   const deviceName = typeof navigator !== 'undefined' ? navigator.userAgent : null
   const start = deps.startLessonSession || startLessonSession
-  let result = await start(learnerId, lessonKey, browserSessionId, deviceName, null, null, authorization.occurrenceId, instructionalTeacher)
+  const create = () => {
+    assertCurrent()
+    return start(learnerId, lessonKey, browserSessionId, deviceName, null, null, authorization.occurrenceId, instructionalTeacher)
+  }
+  let result
+  try { result = await create() }
+  catch (error) {
+    // The longer planning window can outlive the proof cookie, or the cookie
+    // may be replaced by another lesson. A denied start made no writes.
+    if (!beforeStart || error?.code !== 'SYLLABUS_EXECUTION_DENIED') throw error
+    assertCurrent()
+    authorization = await requestAuthorization()
+    result = await create()
+  }
   if (result?.conflict) {
+    assertCurrent()
     const takeoverPin = await requestPin?.({ message: 'This lesson is active on another device. Enter the Facilitator PIN to continue here.' })
     if (!takeoverPin) throw new Error('This lesson remains active on another device.')
+    assertCurrent()
     const authorizeTakeover = deps.authorizeProtectedTakeover || authorizeProtectedTakeover
     await authorizeTakeover({
       learnerId,
@@ -157,6 +177,7 @@ export async function startProtectedInstructionalSession({ learnerId, lessonKey,
       expectedConflictingSessionId: result.existingSession?.id,
       takeoverPin,
     }, deps)
+    assertCurrent()
     result = await start(learnerId, lessonKey, browserSessionId, deviceName, true, result.existingSession?.id, authorization.occurrenceId, instructionalTeacher)
   }
   if (!result?.id || result?.conflict) throw new Error('Unable to confirm this protected lesson session.')

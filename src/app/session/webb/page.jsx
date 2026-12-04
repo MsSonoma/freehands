@@ -41,6 +41,7 @@ import { postSavedJudgment, SAVED_ANSWER_RETRY_MESSAGE } from '@/app/lib/assessm
 import { normalizeFacilitatorQuestionCandidate } from '@/app/lib/facilitatorOverrideQuestion.mjs'
 import { endLessonSession } from '@/app/lib/sessionTracking'
 import { useSessionTracking } from '@/app/hooks/useSessionTracking'
+import { omitStandaloneTeacherHello, startTeacherRecordedOpening } from '@/app/lib/teacherOpeningAudio.mjs'
 import { beginLessonOpeningTelemetry } from '@/app/lib/lessonOpeningTelemetry.js'
 import { getProtectedBrowserSessionId, loadOwnedInstructionalLesson, startProtectedInstructionalSession } from '@/app/lib/syllabus/executionClient'
 import { MasteryEvidenceClient } from '@/app/lib/masteryEvidence/client.js'
@@ -185,7 +186,11 @@ function WebbPageInner() {
   const openingMountTimeRef = useRef(typeof window !== 'undefined' ? performance.now() : undefined)
   const openingTelemetryRef = useRef(null)
   const ttsOpeningProbeRef = useRef(null)
-  useEffect(() => () => openingTelemetryRef.current?.cancel(), [])
+  const recordedWelcomeRef = useRef(null)
+  useEffect(() => () => {
+    openingTelemetryRef.current?.cancel()
+    recordedWelcomeRef.current?.cancel()
+  }, [])
   const routeLearnerId = searchParams?.get('learnerId') || ''
   const routeOccurrenceId = searchParams?.get('occurrenceId') || ''
   const routeSubject = searchParams?.get('subject') || ''
@@ -498,6 +503,7 @@ function WebbPageInner() {
 
   const freezeWebbExecution = useCallback((reason) => {
     webbExecutionFencedRef.current = true
+    recordedWelcomeRef.current?.cancel()
     runGenerationRef.current += 1
     objectiveQueueRef.current.invalidate()
     retryTurnRef.current = null
@@ -1014,25 +1020,28 @@ function WebbPageInner() {
   }, [isMobileLandscape, videoMaxHeight])
 
   // ── TTS queue ─────────────────────────────────────────────────────────
+  async function requestWebbVoice(text) {
+    const res = await fetch('/api/webb-tts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    })
+    return res.json()
+  }
+
   async function drainTTSQueue() {
     if (ttsBusyRef.current) return
     const text = ttsQueueRef.current.shift()
     if (!text) return
     ttsBusyRef.current = true
     const gen = ttsGenRef.current  // capture before async gap; checked after fetch
-    const openingProbe = ttsOpeningProbeRef.current?.gen === gen ? ttsOpeningProbeRef.current.probe : null
-    if (openingProbe) ttsOpeningProbeRef.current = null
+    const openingSpeech = ttsOpeningProbeRef.current?.gen === gen ? ttsOpeningProbeRef.current : null
+    const openingProbe = openingSpeech?.probe
+    if (openingSpeech) ttsOpeningProbeRef.current = null
     if (!isMutedRef.current) {
       try {
-        const requestAudio = async () => {
-          const res = await fetch('/api/webb-tts', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text }),
-          })
-          return res.json()
-        }
-        const data = await (openingProbe ? openingProbe.span('synthesisMs', requestAudio) : requestAudio())
-        const audioUrl = data.audio
+        const requestAudio = () => requestWebbVoice(text)
+        const data = await (openingSpeech?.preparedSpeech || (openingProbe ? openingProbe.span('synthesisMs', requestAudio) : requestAudio()))
+        const audioUrl = data?.audio
         if (audioUrl && !isMutedRef.current && ttsGenRef.current === gen) {
           await new Promise((resolve) => {
             const audio = new Audio(audioUrl)
@@ -1070,14 +1079,14 @@ function WebbPageInner() {
     }
   }
 
-  function speakText(text, openingProbe = null) {
+  function speakText(text, openingProbe = null, preparedSpeech = null) {
     const t = String(text || '').trim()
     if (!t) return
 
     // Mrs. Webb should always speak the newest response. Older queued or currently
     // playing speech becomes stale as soon as a new teacher response exists.
     ttsGenRef.current++
-    ttsOpeningProbeRef.current = openingProbe ? { gen: ttsGenRef.current, probe: openingProbe } : null
+    ttsOpeningProbeRef.current = openingProbe || preparedSpeech ? { gen: ttsGenRef.current, probe: openingProbe, preparedSpeech } : null
     ttsQueueRef.current = [t]
 
     const currentAudio = ttsCurrentRef.current
@@ -1101,6 +1110,7 @@ function WebbPageInner() {
   }
 
   function skipTTS() {
+    recordedWelcomeRef.current?.cancel()
     ttsGenRef.current++  // invalidate any in-flight fetch — it will discard its audio on resolution
     ttsQueueRef.current = []
     if (ttsCurrentRef.current) {
@@ -1117,13 +1127,14 @@ function WebbPageInner() {
     setIsMuted(prev => {
       const next = !prev
       isMutedRef.current = next
+      if (next) recordedWelcomeRef.current?.cancel()
       if (next) skipTTS()
       return next
     })
   }
 
   // ── Transcript helpers ────────────────────────────────────────────────
-  function addMsg(text, meta = {}, openingProbe = null) {
+  function addMsg(text, meta = {}, openingProbe = null, preparedSpeech = null) {
     const t = String(text || '').trim()
     if (!t) return
     if (meta.kind !== 'pacing' && meta.kind !== 'attention_reminder') webbResponseClock.reset()
@@ -1132,7 +1143,7 @@ function WebbPageInner() {
       setActiveIndex(next.length - 1)
       return next
     })
-    speakText(t, openingProbe)
+    speakText(t, openingProbe, preparedSpeech)
   }
 
   function addStudentLine(text) {
@@ -2628,6 +2639,7 @@ function WebbPageInner() {
     retryTurnRef.current = null
     setStartupError('')
     openingTelemetryRef.current?.cancel()
+    recordedWelcomeRef.current?.cancel()
     const openingProbe = forceNew ? null : beginLessonOpeningTelemetry('webb', { directAt: openingMountTimeRef.current })
     openingTelemetryRef.current = openingProbe
     openingProbe?.setKind('greeting')
@@ -2694,33 +2706,48 @@ function WebbPageInner() {
     let startupObjectives
     let startupObjectiveClues
     let startupCompositionBlueprint
-    try {
-      const prepareObjectives = () => generateObjectives(lesson, {
-        shouldContinue: () => run === runGenerationRef.current,
-        onRetry: () => {
-          if (run === runGenerationRef.current) setStartupStatus('Still preparing the lesson...')
-        },
-      })
-      startupObjectives = await (openingProbe ? openingProbe.span('planningMs', prepareObjectives) : prepareObjectives())
-      startupObjectiveClues = startupObjectives.clues || startupObjectives.map((_, index) => `Goal ${index + 1}`)
-      startupCompositionBlueprint = startupObjectives.blueprint || null
-      if (run !== runGenerationRef.current) return
+    let welcome = null
+    const allowedToContinue = () => run === runGenerationRef.current
+    const prepareAfterPermission = async () => {
+      if (!allowedToContinue()) throw new Error('Opening was cancelled.')
+      if (!forceNew) {
+        welcome = startTeacherRecordedOpening('webb', {
+          openingProbe, canPlay: () => allowedToContinue() && !isMutedRef.current,
+        })
+        recordedWelcomeRef.current = welcome
+      }
+      try {
+        const prepareObjectives = () => generateObjectives(lesson, {
+          shouldContinue: () => run === runGenerationRef.current,
+          onRetry: () => {
+            if (allowedToContinue()) setStartupStatus('Still preparing the lesson...')
+          },
+        })
+        startupObjectives = await (openingProbe ? openingProbe.span('planningMs', prepareObjectives) : prepareObjectives())
+        startupObjectiveClues = startupObjectives.clues || startupObjectives.map((_, index) => 'Goal ' + (index + 1))
+        startupCompositionBlueprint = startupObjectives.blueprint || null
+      } catch (cause) {
+        if (allowedToContinue()) console.error('[webb-startup] lesson preparation failed', cause)
+        throw new Error('Mrs. Webb could not prepare this lesson yet. Please retry.')
+      }
+      if (!allowedToContinue()) throw new Error('Opening was cancelled.')
       setStartupStatus('Opening the lesson...')
-    } catch (cause) {
-      if (run !== runGenerationRef.current) return
-      console.error('[webb-startup] lesson preparation failed', cause)
-      setStartupError('Mrs. Webb could not prepare this lesson yet. Please retry.')
-      return
     }
 
     try {
+      if (forceNew) await prepareAfterPermission()
       const lessonKey = lesson.lessonKey || lesson.lesson_id || lesson.id
       const tracked = await startProtectedInstructionalSession({
         learnerId: routeLearnerId || learnerId,
         lessonKey,
         occurrenceId: routeOccurrenceId,
         instructionalTeacher: 'webb',
-        requestPin: requestFacilitatorPinException,
+        beforeStart: forceNew ? undefined : prepareAfterPermission,
+        stillCurrent: allowedToContinue,
+        requestPin: (challenge) => {
+          welcome?.cancel()
+          return requestFacilitatorPinException(challenge)
+        },
       })
       if (run !== runGenerationRef.current) return
       canonicalSessionRef.current = { id: tracked.id, learnerId: routeLearnerId || learnerId, lessonKey, occurrenceId: tracked.occurrenceId }
@@ -2743,13 +2770,15 @@ function WebbPageInner() {
       setCompositionBlueprint(startupCompositionBlueprint)
       await loadPriorObjectiveExposure(startupObjectives, lesson)
     } catch (cause) {
+      welcome?.cancel()
       if (run !== runGenerationRef.current) return
       setStartupError(cause?.message || 'Could not securely start this lesson. Please retry.')
       return
     }
 
     if (run !== runGenerationRef.current || webbExecutionFencedRef.current) return
-    // Get Mrs. Webb's opening greeting
+    // The recorded line never enters evidence. The first real research prompt does.
+    let data = null
     try {
       const requestOpening = async () => {
         const res = await fetch('/api/webb-chat', {
@@ -2758,20 +2787,23 @@ function WebbPageInner() {
         })
         return res.json()
       }
-      const data = await (openingProbe ? openingProbe.span('responseMs', requestOpening) : requestOpening())
-      const reply = data.reply || `Hi! I'm Mrs. Webb. Today we're exploring "${lesson.title}". What do you already know about this topic?`
-      if (run !== runGenerationRef.current || webbExecutionFencedRef.current) return
-      const firstMsg = objectivePromptMessage(reply, 0, startupObjectives[0], data.objectivePrompt)
-      setChatMessages([firstMsg])
-      addMsg(reply, {}, openingProbe)
-    } catch {
-      if (run !== runGenerationRef.current || webbExecutionFencedRef.current) return
-      const fallback = `Hi! I'm Mrs. Webb. Let's explore "${lesson.title}" together! What do you already know?`
-      setChatMessages([{ role: 'assistant', content: fallback }])
-      addMsg(fallback, {}, openingProbe)
-    }
-
+      data = await (openingProbe ? openingProbe.span('responseMs', requestOpening) : requestOpening())
+    } catch { /* Keep the existing first-turn fallback. */ }
     if (run !== runGenerationRef.current || webbExecutionFencedRef.current) return
+    const handoff = welcome?.handoff()
+    const fallback = 'Let\'s explore ' + (lesson.title || 'this topic') + ' together. What do you already know?'
+    const reply = data?.reply ? omitStandaloneTeacherHello(data.reply, handoff?.heardGreeting) :
+      (handoff?.heardGreeting ? fallback : 'Hi! I\'m Mrs. Webb. ' + fallback)
+    let preparedSpeech = null
+    if (handoff?.heardGreeting && !isMutedRef.current) {
+      const request = () => requestWebbVoice(reply)
+      preparedSpeech = (openingProbe ? openingProbe.span('synthesisMs', request) : request()).catch(() => null)
+    }
+    await handoff?.ready
+    if (run !== runGenerationRef.current || webbExecutionFencedRef.current) return
+    const firstMsg = objectivePromptMessage(reply, 0, startupObjectives[0], data?.objectivePrompt)
+    setChatMessages([firstMsg])
+    addMsg(reply, {}, openingProbe, preparedSpeech)
     setPhase(PHASE.CHATTING)
     setStartupStatus('')
     // Record the active lesson key so a page refresh brings the user back to the

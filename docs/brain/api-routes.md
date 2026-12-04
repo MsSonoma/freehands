@@ -2,6 +2,8 @@
 
 ## Temporary first-voice timing
 
+For teacher-bundled introductions, use the separate scripted kind, not the duration of an AI teaching response. A beforeStart readiness callback may run after signed occurrence authorization but before the protected start endpoint; a missing or replaced proof still fails closed and can be resolved once with fresh authorization. Preserve exact teacher, learner, occurrence, and takeover validation on the server.
+
 POST /api/lesson-opening-metrics accepts signed-in, strictly allowlisted first-opening timings until 2026-12-11 UTC. Logs contain only the teacher, path category, launch category, audio outcome, and durations rounded to 50 ms. Do not record lesson text, identity, IDs, prompts, transcripts, URLs, user agents, or audio. Reporting runs after actual playback starts (or audio is unavailable) and cannot delay a lesson. Existing Vercel log retention applies. Guard the body size and keep the endpoint and client collection disabled after the expiry.
 
 ## Request efficiency review

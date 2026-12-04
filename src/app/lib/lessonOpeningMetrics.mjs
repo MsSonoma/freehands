@@ -1,6 +1,6 @@
 export const OPENING_METRICS_EVENT = 'lesson-opening-perf-v1'
 export const OPENING_METRICS_END = Date.parse('2026-12-11T00:00:00Z')
-const kinds = { sonoma: ['baseline', 'discussion', 'scripted'], slate: ['liftoff'], webb: ['greeting'] }
+const kinds = { sonoma: ['baseline', 'discussion', 'scripted'], slate: ['liftoff', 'scripted'], webb: ['greeting', 'scripted'] }
 const fields = ['setupMs', 'planningMs', 'responseMs', 'synthesisMs', 'clipFetchMs', 'audioReadyWaitMs', 'playbackStartMs', 'totalMs']
 const outcomes = new Set(['spoken', 'no_audio'])
 const starts = new Set(['syllabus', 'direct'])

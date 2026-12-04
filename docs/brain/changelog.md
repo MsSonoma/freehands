@@ -1,3 +1,4 @@
+2026-12-04T02:19:39Z | Codex | Give Slate and Webb recorded greetings with a nonblocking handoff to authorized teaching. [#lesson-assessment-architecture: teacher openings] [#api-routes: protected preparation]
 2026-12-04T02:09:58Z | Codex | Restore the bundled Sonoma greeting and one-clip lookahead without opening chat early. [#lesson-assessment-architecture: scripted opening, rolling prefetch]
 2026-12-04T02:02:14Z | Codex | Separate setup, model, synthesis and audio-start timing without student fields. [#api-routes: temporary metrics] [#lesson-assessment-architecture: first voice]
 2026-12-04T01:54:45Z | Codex | Cut duplicate speech, Mentor polling payload, catalog downloads, and serial reads. [#api-routes: request efficiency] [#mr-mentor-sessions: status] [#lesson-assessment-architecture: speech]

@@ -28,6 +28,7 @@ import { validateSlateTestAlignment } from '@/app/lib/slateTestAlignment.mjs'
 import { separateLiftoffTranscriptQuestion, prepareSlateLiftoffAdvance, restoreSlateLiftoffAdvance } from '@/app/lib/slateLiftoffTranscript.mjs'
 import { resolveSlateLineHelpTarget, slateLineHelpHistory } from '@/app/lib/slateLineHelp.mjs'
 import { advanceSlateIntroTeaching, createSlateIntroTeaching, restoreSlateIntroTeaching } from '@/app/lib/slateIntroTeaching.mjs'
+import { omitStandaloneTeacherHello, startTeacherRecordedOpening } from '@/app/lib/teacherOpeningAudio.mjs'
 import { beginLessonOpeningTelemetry } from '@/app/lib/lessonOpeningTelemetry.js'
 import { playSlateSpeechUntilEnd } from '@/app/lib/slateSpeechPlayback.mjs'
 import { startSlateVideoDuringSpeech, requestSlateSpeechSource } from '@/app/lib/slateMediaRecovery.mjs'
@@ -356,6 +357,8 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
   const reminderSpeechRequestRef = useRef(0)
   const introSpeechRef = useRef(null)
   const openingTelemetryRef = useRef(null)
+  const recordedOpeningRef = useRef(null)
+  const preparedOpeningSpeechRef = useRef(null)
   const introTeachingRef = useRef(null)
   const introAdvanceLockRef = useRef(false)
   const pendingAdvanceRef = useRef(null)
@@ -439,7 +442,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
     setSpeechRecoveryNeeded(true)
   }, [])
 
-  const speak = useCallback(async (text, { reminder = false, openingProbe = null } = {}) => {
+  const speak = useCallback(async (text, { reminder = false, openingProbe = null, preparedSpeech = null } = {}) => {
     if (!soundOnRef.current || !text || !audioRef.current) {
       openingProbe?.finish('no_audio')
       return 'unavailable'
@@ -454,7 +457,8 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
     }
     try {
       const requestSpeech = () => requestSlateSpeechSource('/api/slate-tts', text)
-      const src = await (openingProbe ? openingProbe.span('synthesisMs', requestSpeech) : requestSpeech())
+      const src = await (preparedSpeech || (openingProbe ? openingProbe.span('synthesisMs', requestSpeech) : requestSpeech()))
+      if (!src) throw new Error('tts_unavailable')
       if (!soundOnRef.current || requestId !== speechRequestRef.current) return 'unavailable'
       const audio = audioRef.current
       if (!audio) {
@@ -571,6 +575,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
   const toggleSpeech = useCallback(() => {
     const next = !soundOnRef.current
     soundOnRef.current = next
+    if (!next) recordedOpeningRef.current?.cancel()
     setSoundOn(next)
     if (!next) {
       speechRequestRef.current += 1
@@ -1378,6 +1383,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
           occurrenceId,
           instructionalTeacher: 'slate',
           requestPin: requestFacilitatorPinException,
+          stillCurrent: () => !cancelled,
         })
         if (!started?.id) throw new Error('The protected Liftoff session could not be confirmed.')
 
@@ -1418,6 +1424,10 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
         snapshotService.clearLoadedSnapshot()
 
         openingProbe?.setKind('liftoff')
+        const welcome = hadResumeChoice ? null : startTeacherRecordedOpening('slate', {
+          openingProbe, canPlay: () => !cancelled && soundOnRef.current,
+        })
+        recordedOpeningRef.current = welcome
         const requestOpening = async () => {
           const response = await fetch('/api/slate-liftoff', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1430,13 +1440,22 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
         if (!initResponse.ok || !init?.ok) throw new Error(init?.error || 'Mr. Slate could not prepare Liftoff.')
         if (init.compatible === false) throw new Error(init.compatibilityReason || 'This lesson does not contain a usable Liftoff component map.')
 
+        const handoff = welcome?.handoff()
+        const learnerMessage = omitStandaloneTeacherHello(init.learnerMessage, handoff?.heardGreeting)
         const initialState = createLiftoffState(init.componentMap, init.nextAction, { priorProblems: init.modeledProblem ? [init.modeledProblem] : [] })
+        const initialQuestion = String(initialState.currentAction?.problem?.prompt || '').trim()
+        const initialLines = separateLiftoffTranscriptQuestion(learnerMessage, initialQuestion)
+        const opening = createSlateIntroTeaching(initialLines.response, initialLines.question)
+        const firstLine = opening?.sentences?.[0] || initialLines.response || initialLines.question
+        if (handoff?.heardGreeting && firstLine && soundOnRef.current) {
+          const request = () => requestSlateSpeechSource('/api/slate-tts', firstLine)
+          preparedOpeningSpeechRef.current = (openingProbe ? openingProbe.span('synthesisMs', request) : request()).catch(() => null)
+        }
+        await handoff?.ready
+        if (cancelled || snapshotService.writesFenced) return
         setLesson(loadedLesson)
         setLiftoff(initialState)
-        setSlateText(init.learnerMessage)
-        const initialQuestion = String(initialState.currentAction?.problem?.prompt || '').trim()
-        const initialLines = separateLiftoffTranscriptQuestion(init.learnerMessage, initialQuestion)
-        const opening = createSlateIntroTeaching(initialLines.response, initialLines.question)
+        setSlateText(learnerMessage)
         introTeachingRef.current = opening
         setIntroTeaching(opening)
         pendingAdvanceRef.current = null
@@ -1463,7 +1482,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
             executionSessionId: started.id,
             phase: 'active',
             liftoff: initialState,
-            slateText: init.learnerMessage,
+            slateText: learnerMessage,
             introTeaching: opening,
             assessmentIndex: 0,
             worksheetFeedback: null,
@@ -1473,6 +1492,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
           }),
         })
       } catch (cause) {
+        recordedOpeningRef.current?.cancel()
         if (cancelled) return
         setError(cause?.message || 'Mr. Slate could not start this Liftoff lesson.')
         setPhase('error')
@@ -1483,6 +1503,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
     return () => {
       cancelled = true
       openingProbe?.cancel()
+      recordedOpeningRef.current?.cancel()
       const resolve = resumeChoiceRef.current
       resumeChoiceRef.current = null
       resolve?.('cancelled')
@@ -1497,7 +1518,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
     introSpeechRef.current = null
     let cancelled = false
     void (async () => {
-      await speak(sentence, { openingProbe: openingTelemetryRef.current })
+      await speak(sentence, { openingProbe: openingTelemetryRef.current, preparedSpeech: preparedOpeningSpeechRef.current })
       if (cancelled || !componentActiveRef.current) return
       setIntroSpeechPlaying(false)
     })()
@@ -1516,6 +1537,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
         if (completionSettledRef.current) return
         if (status?.ok && status.active === false) {
           const reason = String(status.endedReason || status.state || 'ended')
+          recordedOpeningRef.current?.cancel()
           snapshotServiceRef.current?.fenceWrites?.(reason)
           if (reason === 'taken_over') {
             void snapshotServiceRef.current?.offerTakeoverSnapshot?.({
