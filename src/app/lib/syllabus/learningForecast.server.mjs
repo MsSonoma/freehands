@@ -2,7 +2,7 @@ import { resolveCalendarContext } from '../calendarDate.mjs'
 import { loadRecentMasteryReports } from './masteryReports.server.mjs'
 import { composeSyllabusLessonTimeline } from './lessonTimeline.mjs'
 import { loadSyllabusTimelineInputs } from './lessonTimelineInputs.server.mjs'
-import { buildInstructionalForecastPlan, buildLearningForecastSnapshot, instructionalWeekIsFilled, repeatedUnfinishedLessons, filterRepeatedCarryProposals, filterDeferredCurriculumProposals, instructionalSlotsForWeek } from './learningForecast.mjs'
+import { buildInstructionalForecastPlan, buildLearningForecastSnapshot, instructionalWeekIsFilled, instructionalWeekHasAnyPlan, instructionalWeekHasCompleteEvidence, repeatedUnfinishedLessons, filterRepeatedCarryProposals, filterDeferredCurriculumProposals, filterEvidenceResponsiveProposals, filterRedundantCurriculumGroupProposals, instructionalSlotsForWeek } from './learningForecast.mjs'
 import { instructionalForecastMode } from './forecastWindow.mjs'
 import { addSyllabusDays, startOfSyllabusWeek } from './timeline.mjs'
 import { SyllabusError, validateSnapshot } from './schema.mjs'
@@ -10,6 +10,47 @@ import { loadActiveCurriculumPlanningContext } from './curriculumGuidance.server
 
 function conflict() {
   return new SyllabusError('The active Syllabus changed while the instructional forecast was being prepared.', 409, 'LEARNING_FORECAST_CONFLICT')
+}
+
+function proposalItemsFingerprint(items = []) {
+  return JSON.stringify(items.map((item) => ({
+    lineage_id: item.lineage_id,
+    planned_date: String(item.planned_date || '').slice(0, 10),
+    subject: item.subject,
+    title: item.title,
+    description: item.description || null,
+    lesson_key: item.lesson_key || null,
+    item_type: item.item_type || 'lesson',
+    origin: item.origin,
+    sort_order: Number(item.sort_order || 0),
+    metadata: item.metadata || {},
+  })).sort((left, right) => String(left.lineage_id).localeCompare(String(right.lineage_id))))
+}
+
+async function filterResponsiveItems(repository, syllabusId, items, timelineItems, proposalCreatedAt, weekStart) {
+  const filtered = filterEvidenceResponsiveProposals(items, { timelineItems, proposalCreatedAt, weekStart })
+  return preserveMaterializedItems(repository, syllabusId, items, filtered)
+}
+
+async function preserveMaterializedItems(repository, syllabusId, items, filtered) {
+  if (typeof repository.findForecastMaterialization !== 'function') return filtered
+  const retained = new Set(filtered.map((item) => item.lineage_id))
+  for (const item of items) {
+    if (retained.has(item.lineage_id)) continue
+    if (await repository.findForecastMaterialization(syllabusId, item.lineage_id)) retained.add(item.lineage_id)
+  }
+  return items.filter((item) => retained.has(item.lineage_id))
+}
+
+function removeFilteredForecastTimelineItems(timelineItems, originalForecastItems, retainedForecastItems) {
+  const retained = new Set(retainedForecastItems.map((item) => item.lineage_id))
+  const removed = new Set(originalForecastItems.filter((item) => !retained.has(item.lineage_id)).map((item) => item.lineage_id))
+  if (!removed.size) return timelineItems
+  return timelineItems.filter((item) => !(
+    item?.placement_kind === 'syllabus'
+    && !item?.lesson_key
+    && removed.has(item?.lineage_id)
+  ))
 }
 
 export async function createLearningForecastProposal({
@@ -54,7 +95,13 @@ export async function createLearningForecastProposal({
   }
   const existing = await repository.findLatestLearningForecastProposal(syllabus.id, activeRevision.id)
   const rawProposalItems = existing ? await repository.listForecastItems(existing.id) : []
-  const repeated = repeatedUnfinishedLessons({ timelineItems, forecastItems: inputs.forecastItems, today: calendar.today })
+  let forecastItemsForPlanning = await filterResponsiveItems(
+    repository, syllabus.id, inputs.forecastItems, timelineItems,
+    activeRevision.created_at || activeRevision.activated_at || calendar.today,
+    requestedWeek,
+  )
+  let timelineItemsForPlanning = removeFilteredForecastTimelineItems(timelineItems, inputs.forecastItems, forecastItemsForPlanning)
+  const repeated = repeatedUnfinishedLessons({ timelineItems: timelineItemsForPlanning, forecastItems: forecastItemsForPlanning, today: calendar.today })
   let existingProposalItems = filterRepeatedCarryProposals(rawProposalItems, repeated)
   const authorizedReports = reports || await loadReports({ repository, facilitatorId, learnerId, resolveLesson })
   // Inspect the already-filled week before deciding that there is no work to do.
@@ -72,55 +119,77 @@ export async function createLearningForecastProposal({
       if (!candidateSlots.length) continue
       const guidance = await loadActiveCurriculumPlanningContext({
         repository, facilitatorId, learnerId, activeRevision, learnerGrade: learner.grade || null,
-        reports: authorizedReports, timelineItems, proposedForecastItems: existingProposalItems,
+        reports: authorizedReports, timelineItems: timelineItemsForPlanning, proposedForecastItems: existingProposalItems,
         noSchoolDates: inputs.noSchoolDates || [], requestedSubjects: candidateSlots.map((slot) => slot.subject),
         requestedSlots: candidateSlots, deferredLessons: repeated, today: calendar.today, targetWeekStart: week,
       })
-      const filtered = filterDeferredCurriculumProposals(existingProposalItems, guidance, { today: calendar.today, weekStart: week })
-      // Preserve work already associated with a materialization receipt.
-      if (typeof repository.findForecastMaterialization === 'function') {
-        const retained = new Set(filtered.map((item) => item.lineage_id))
-        const removed = existingProposalItems.filter((item) => !retained.has(item.lineage_id))
-        for (const item of removed) {
-          if (await repository.findForecastMaterialization(syllabus.id, item.lineage_id)) retained.add(item.lineage_id)
-        }
-        existingProposalItems = existingProposalItems.filter((item) => retained.has(item.lineage_id))
-      } else existingProposalItems = filtered
+      const filtered = filterRedundantCurriculumGroupProposals(
+        filterDeferredCurriculumProposals(existingProposalItems, guidance, { today: calendar.today, weekStart: week }),
+      )
+      existingProposalItems = await preserveMaterializedItems(repository, syllabus.id, existingProposalItems, filtered)
+      existingProposalItems = await filterResponsiveItems(
+        repository, syllabus.id, existingProposalItems, timelineItems, existing.created_at, week,
+      )
     }
   }
+  existingProposalItems = await preserveMaterializedItems(
+    repository, syllabus.id, existingProposalItems, filterRedundantCurriculumGroupProposals(existingProposalItems),
+  )
   const currentWeekStart = startOfSyllabusWeek(calendar.today)
   if (automatic && requestedWeek === currentWeekStart) {
     const currentWeekFilled = instructionalWeekIsFilled({
       activeRevision,
-      timelineItems,
+      timelineItems: timelineItemsForPlanning,
       proposedForecastItems: existingProposalItems,
       noSchoolDates: inputs.noSchoolDates || [],
       weekStart: currentWeekStart,
       today: calendar.today,
     })
-    if (currentWeekFilled) {
+    if (currentWeekFilled && instructionalWeekHasCompleteEvidence({
+      activeRevision, timelineItems: timelineItemsForPlanning, noSchoolDates: inputs.noSchoolDates || [], weekStart: currentWeekStart,
+    })) {
       requestedWeek = addSyllabusDays(currentWeekStart, 7)
       forecastMode = instructionalForecastMode(calendar.today, requestedWeek)
     }
   }
-  if (automatic && requestedWeek === addSyllabusDays(startOfSyllabusWeek(calendar.today), 7)) {
-    const priorWeekFilled = instructionalWeekIsFilled({
-      activeRevision,
-      timelineItems,
-      proposedForecastItems: existingProposalItems,
-      noSchoolDates: inputs.noSchoolDates || [],
-      weekStart: startOfSyllabusWeek(calendar.today),
-      today: calendar.today,
-    })
-    if (!priorWeekFilled) {
-      return { kind: 'no_action', active_revision_id: activeRevision.id, target_week_start: requestedWeek, reason: 'prior_week_open', message: 'The prior week still has open lesson slots.' }
+  if (requestedWeek !== startOfSyllabusWeek(targetWeekStart || calendar.today)) {
+    forecastItemsForPlanning = await filterResponsiveItems(
+      repository, syllabus.id, inputs.forecastItems, timelineItems,
+      activeRevision.created_at || activeRevision.activated_at || calendar.today,
+      requestedWeek,
+    )
+    timelineItemsForPlanning = removeFilteredForecastTimelineItems(timelineItems, inputs.forecastItems, forecastItemsForPlanning)
+    existingProposalItems = await filterResponsiveItems(
+      repository, syllabus.id, existingProposalItems, timelineItems, existing?.created_at, requestedWeek,
+    )
+    existingProposalItems = await preserveMaterializedItems(
+      repository, syllabus.id, existingProposalItems, filterRedundantCurriculumGroupProposals(existingProposalItems),
+    )
+  }
+  const evidenceGateWeek = addSyllabusDays(requestedWeek, -7)
+  const evidenceGateApplies = requestedWeek > currentWeekStart
+  if (evidenceGateApplies && instructionalWeekHasAnyPlan({
+    activeRevision,
+    timelineItems: timelineItemsForPlanning,
+    proposedForecastItems: existingProposalItems,
+    noSchoolDates: inputs.noSchoolDates || [],
+    weekStart: evidenceGateWeek,
+  }) && !instructionalWeekHasCompleteEvidence({
+    activeRevision, timelineItems, noSchoolDates: inputs.noSchoolDates || [], weekStart: evidenceGateWeek,
+  })) {
+    return {
+      kind: 'no_action',
+      active_revision_id: activeRevision.id,
+      target_week_start: requestedWeek,
+      reason: 'prior_week_evidence_open',
+      message: 'The previous planned week has lessons without recorded learner attempts in every subject. Complete or attempt those lessons first so the next forecast can respond to the evidence.',
     }
   }
   let plan = buildInstructionalForecastPlan({
     activeRevision,
-    forecastItems: inputs.forecastItems,
+    forecastItems: forecastItemsForPlanning,
     proposedForecastItems: existingProposalItems,
-    timelineItems,
+    timelineItems: timelineItemsForPlanning,
     reports: authorizedReports,
     learnerGrade: learner.grade || null,
     noSchoolDates: inputs.noSchoolDates || [],
@@ -134,7 +203,7 @@ export async function createLearningForecastProposal({
     activeRevision,
     learnerGrade: learner.grade || null,
     reports: authorizedReports,
-    timelineItems,
+    timelineItems: timelineItemsForPlanning,
     proposedForecastItems: existingProposalItems,
     noSchoolDates: inputs.noSchoolDates || [],
     requestedSubjects: plan.unfilled_slots.map((slot) => slot.subject),
@@ -153,9 +222,9 @@ export async function createLearningForecastProposal({
   if (curriculumGuidance) {
     plan = buildInstructionalForecastPlan({
       activeRevision,
-      forecastItems: inputs.forecastItems,
+      forecastItems: forecastItemsForPlanning,
       proposedForecastItems: existingProposalItems,
-      timelineItems,
+      timelineItems: timelineItemsForPlanning,
       reports: authorizedReports,
       learnerGrade: learner.grade || null,
       noSchoolDates: inputs.noSchoolDates || [],
@@ -172,7 +241,33 @@ export async function createLearningForecastProposal({
     }
   }
   if (!plan.unfilled_slots.length && !(plan.carry_suggestions || []).length) {
-    if (existing) return { kind: 'proposal', reused: true, active_revision_id: activeRevision.id, proposal_revision: existing, forecast_items: existingProposalItems, target_week_start: plan.target_week_start, additions: 0 }
+    if (existing) {
+      const built = buildLearningForecastSnapshot({
+        activeRevision,
+        forecastItems: forecastItemsForPlanning,
+        existingProposalItems,
+        plan,
+        generatedItems: [],
+        today: calendar.today,
+        provisionalSince: existing?.created_at || activeRevision.created_at || now.toISOString(),
+      })
+      const planning = validateSnapshot(built.snapshot, { today: calendar.today, allowLegacyOrigins: true })
+      if (proposalItemsFingerprint(planning.forecast_items) !== proposalItemsFingerprint(rawProposalItems)) {
+        const replacement = await repository.replaceLearningForecastProposal({
+          syllabusId: syllabus.id,
+          expectedActiveRevisionId: activeRevision.id,
+          planning,
+          proposalKey: plan.proposal_key,
+        })
+        if (!replacement?.revision?.id) throw new SyllabusError('Instructional forecast persistence returned no revision', 500, 'PROPOSAL_WRITE_FAILED')
+        return {
+          kind: 'proposal', reused: replacement.reused === true, active_revision_id: activeRevision.id,
+          proposal_revision: replacement.revision, forecast_items: await repository.listForecastItems(replacement.revision.id),
+          target_week_start: plan.target_week_start, additions: 0,
+        }
+      }
+      return { kind: 'proposal', reused: true, active_revision_id: activeRevision.id, proposal_revision: existing, forecast_items: existingProposalItems, target_week_start: plan.target_week_start, additions: 0 }
+    }
     return { kind: 'no_action', active_revision_id: activeRevision.id, target_week_start: plan.target_week_start, message: plan.slots.length ? 'Every lesson slot in this week already has a plan.' : 'There are no teaching slots in this week. Your weekly pattern and days off are unchanged.' }
   }
   let generatedItems = []
@@ -201,7 +296,7 @@ export async function createLearningForecastProposal({
   let built
   let planning
   try {
-    built = buildLearningForecastSnapshot({ activeRevision, forecastItems: inputs.forecastItems, existingProposalItems: existing ? existingProposalItems : null, plan, generatedItems, today: calendar.today })
+    built = buildLearningForecastSnapshot({ activeRevision, forecastItems: forecastItemsForPlanning, existingProposalItems: existing ? existingProposalItems : null, plan, generatedItems, today: calendar.today, provisionalSince: existing?.created_at || activeRevision.created_at || now.toISOString() })
     planning = validateSnapshot(built.snapshot, { today: calendar.today, allowLegacyOrigins: true })
   } catch {
     throw new SyllabusError('The instructional forecast could not be generated. The active Syllabus was not changed.', 502, 'FORECAST_GENERATION_FAILED')

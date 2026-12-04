@@ -1192,6 +1192,17 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
             onRemoveConcept={async (item) => Boolean(await planningPost('remove', { lineageId: item.lineage_id }))}
             onUseExisting={(item) => {
               setSelectedSyllabusLesson(null)
+              if (item?.origin === 'learning_forecast' && item?.lineage_id) {
+                const proposal = proposalForLesson(item, learningProposal, syllabus?.forecast_items || [], syllabus?.active_revision?.id)
+                if (proposal) {
+                  void openLessonPicker(item.planned_date, { mode: 'bind', item, proposal })
+                  return
+                }
+                if (!(syllabus?.forecast_items || []).some((row) => String(row.lineage_id) === String(item.lineage_id))) {
+                  setError('This forecast item is no longer in the current proposal. Refresh the forecast before reusing a lesson.')
+                  return
+                }
+              }
               void handleLessonAction(item, { id: 'use_existing' })
             }}
             onGenerate={(item) => {

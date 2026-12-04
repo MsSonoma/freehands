@@ -322,6 +322,88 @@ export function instructionalWeekIsFilled({ activeRevision, timelineItems = [], 
   return slots.every((slot) => occupied.has(`${slot.planned_date}:${slot.sort_order}`))
 }
 
+export function instructionalWeekHasAnyPlan({ activeRevision, timelineItems = [], proposedForecastItems = [], noSchoolDates = [], weekStart } = {}) {
+  const targetWeekStart = startOfSyllabusWeek(weekStart)
+  if (!activeRevision?.weekly_pattern || !targetWeekStart) return false
+  const blockedDates = noSchoolDateSet(noSchoolDates)
+  const slots = instructionalSlotsForWeek(activeRevision.weekly_pattern, targetWeekStart)
+    .filter((slot) => !blockedDates.has(slot.planned_date))
+  const occupied = new Set([...timelineItems, ...proposedForecastItems]
+    .filter((item) => item?.item_type !== 'slate_assignment')
+    .flatMap(instructionalOccupiedSlotKeys))
+  return slots.some((slot) => occupied.has(`${slot.planned_date}:${slot.sort_order}`))
+}
+
+export function instructionalWeekHasCompleteEvidence({ activeRevision, timelineItems = [], noSchoolDates = [], weekStart } = {}) {
+  const targetWeekStart = startOfSyllabusWeek(weekStart)
+  if (!activeRevision?.weekly_pattern || !targetWeekStart) return false
+  const blockedDates = noSchoolDateSet(noSchoolDates)
+  const slots = instructionalSlotsForWeek(activeRevision.weekly_pattern, targetWeekStart)
+    .filter((slot) => !blockedDates.has(slot.planned_date))
+  if (!slots.length) return true
+  const observed = new Set((timelineItems || [])
+    .filter((item) => item?.placement_kind === 'actual'
+      && item?.historical_record !== true
+      && ['completed', 'incomplete'].includes(item?.actual_kind))
+    .map((item) => `${clean(item.scheduled_date || item.planned_date).slice(0, 10)}:${subjectKey(item.subject)}`))
+  return slots.every((slot) => observed.has(`${slot.planned_date}:${subjectKey(slot.subject)}`))
+}
+
+export function filterEvidenceResponsiveProposals(items = [], { timelineItems = [], proposalCreatedAt, weekStart } = {}) {
+  const start = startOfSyllabusWeek(weekStart)
+  const end = start ? addSyllabusDays(start, 6) : ''
+  if (!start) return items
+  const latestEvidenceBySubject = new Map()
+  for (const item of timelineItems || []) {
+    if (item?.placement_kind !== 'actual'
+      || item?.historical_record === true
+      || !['completed', 'incomplete'].includes(item?.actual_kind)
+      || clean(item.planned_date).slice(0, 10) >= start) continue
+    const observedAt = Date.parse(item.actual_at || item.completed_at || item.started_at || '')
+    const subject = subjectKey(item.subject)
+    if (!subject || !Number.isFinite(observedAt)) continue
+    latestEvidenceBySubject.set(subject, Math.max(latestEvidenceBySubject.get(subject) || 0, observedAt))
+  }
+  if (!latestEvidenceBySubject.size) return items
+  return items.filter((item) => {
+    const learning = item?.metadata?.learning_forecast || {}
+    if (item?.origin !== 'learning_forecast'
+      || item?.lesson_key
+      || item?.metadata?.learning_forecast_replacement
+      || learning.reforecast_after_prior_week_evidence !== true) return true
+    const date = clean(item.planned_date).slice(0, 10)
+    if (date < start || date > end) return true
+    const since = Date.parse(learning.reforecast_after_prior_week_evidence_since || proposalCreatedAt || '')
+    const latestEvidence = latestEvidenceBySubject.get(subjectKey(item.subject)) || 0
+    return !Number.isFinite(since) || latestEvidence <= since
+  })
+}
+
+export function filterRedundantCurriculumGroupProposals(items = []) {
+  const seen = new Map()
+  const ordered = [...items].sort((left, right) => (
+    clean(left?.planned_date).localeCompare(clean(right?.planned_date))
+    || Number(left?.sort_order || 0) - Number(right?.sort_order || 0)
+  ))
+  const retained = new Set()
+  for (const item of ordered) {
+    const learning = item?.metadata?.learning_forecast || {}
+    const curriculum = learning.curriculum_guidance || {}
+    const group = clean(curriculum.planning_group_key)
+    const skillKey = clean(learning.skill_key || curriculum.skill_key)
+    const instructionalChange = clean(learning.instructional_change || curriculum.instructional_change)
+    if (item?.origin !== 'learning_forecast' || item?.lesson_key || !group || item?.metadata?.learning_forecast_replacement) {
+      retained.add(item)
+      continue
+    }
+    const prior = seen.get(group)
+    if (prior && !prior.skillKey && !skillKey && !instructionalChange) continue
+    seen.set(group, { skillKey, instructionalChange: Boolean(instructionalChange) })
+    retained.add(item)
+  }
+  return items.filter((item) => retained.has(item))
+}
+
 export function buildInstructionalForecastPlan({ activeRevision, forecastItems = [], proposedForecastItems = [], timelineItems = [], reports = [], learnerGrade = null, noSchoolDates = [], curriculumGuidance = null, today, targetWeekStart: requestedTargetWeekStart = '' }) {
   if (!activeRevision?.id) throw new Error('An active Syllabus revision is required')
   const { start: targetWeekStart, end: targetWeekEnd } = instructionalForecastWindow(today, requestedTargetWeekStart)
@@ -367,7 +449,7 @@ export function buildInstructionalForecastPlan({ activeRevision, forecastItems =
   }
 }
 
-export function buildLearningForecastSnapshot({ activeRevision, forecastItems = [], existingProposalItems = null, plan, generatedItems = [], today }) {
+export function buildLearningForecastSnapshot({ activeRevision, forecastItems = [], existingProposalItems = null, plan, generatedItems = [], today, provisionalSince = null }) {
   if (generatedItems.length !== plan.unfilled_slots.length) throw new Error('Forecast model returned an unexpected number of items')
   const carryAdditions = (plan.carry_suggestions || []).map(({ slot, lesson_key: lessonKey, title, subject, source_occurrence_id: sourceOccurrenceId, source_date: sourceDate, curriculum_guidance: curriculumGuidance }) => ({
     lineage_id: stableUuid(`${plan.proposal_key}:carry:${slot.planned_date}:${slot.sort_order}:${lessonKey}:${sourceOccurrenceId}`),
@@ -424,7 +506,23 @@ export function buildLearningForecastSnapshot({ activeRevision, forecastItems = 
   })
   const additions = [...carryAdditions, ...generatedAdditions]
   const retentionSource = Array.isArray(existingProposalItems) ? existingProposalItems : forecastItems
-  const retained = structuredClone(retentionSource).filter((item) => String(item?.planned_date || '').slice(0, 10) >= today)
+  const retained = structuredClone(retentionSource)
+    .filter((item) => String(item?.planned_date || '').slice(0, 10) >= today)
+    .map((item) => {
+      const date = clean(item?.planned_date).slice(0, 10)
+      if (item?.origin === 'learning_forecast' && !item?.lesson_key && date > plan.target_week_end) {
+        item.metadata = item.metadata && typeof item.metadata === 'object' ? item.metadata : {}
+        item.metadata.learning_forecast = item.metadata.learning_forecast && typeof item.metadata.learning_forecast === 'object'
+          ? item.metadata.learning_forecast
+          : {}
+        item.metadata.learning_forecast.reforecast_after_prior_week_evidence = true
+        item.metadata.learning_forecast.reforecast_after_prior_week_evidence_since = item.metadata.learning_forecast.reforecast_after_prior_week_evidence_since
+          || provisionalSince
+          || activeRevision.created_at
+          || `${today}T00:00:00.000Z`
+      }
+      return item
+    })
   const allItems = [...retained, ...additions].sort((left, right) => (
     String(left.planned_date).localeCompare(String(right.planned_date))
     || Number(left.sort_order || 0) - Number(right.sort_order || 0)

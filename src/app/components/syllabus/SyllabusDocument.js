@@ -153,6 +153,7 @@ function curriculumForecastLabel(item) {
 function ForecastSuggestion({ item, generating, recoveryRequired, suggested = true, onSelect }) {
   const generation = lessonGenerationPresentation(item, { busy: generating, recoveryRequired })
   const curriculumLabel = curriculumForecastLabel(item)
+  const provisional = item?.metadata?.learning_forecast?.reforecast_after_prior_week_evidence === true
   return <div
     className={`${styles.suggestedEntry} ${onSelect ? styles.selectableEntry : ''}`}
     data-forecast-lineage={item.lineage_id}
@@ -166,6 +167,7 @@ function ForecastSuggestion({ item, generating, recoveryRequired, suggested = tr
       <p className={styles.subject}>{item.subject}</p>
       <h4>{item.title}</h4>
       <span className={styles.suggestedLabel}>{curriculumLabel ? `${curriculumLabel} - ${generation.label}` : generation.label}</span>
+      {provisional && <span className={styles.provisionalLabel}>Provisional - refreshes after prior-week evidence</span>}
     </div>
     {onSelect && <span className={styles.entryChevron} aria-hidden="true">&rsaquo;</span>}
   </div>

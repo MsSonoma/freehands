@@ -53,6 +53,7 @@
 .suggestedEntry { display:grid; gap:8px; align-items:start; margin-top:7px; padding:9px 7px 8px; border:1px dashed #b8b5b0; background:#f1f0ed; color:#625f5b; opacity:1; }
 .suggestedEntry h4 { margin:2px 0 0; color:#615c56; font-size:15px; font-weight:500; overflow-wrap:normal; word-break:normal; hyphens:none; }
 .suggestedLabel { display:inline-block; margin-top:5px; color:#817b74; font:700 10px Roboto,sans-serif; }
+.provisionalLabel { display:block; margin-top:3px; color:#716b64; font:600 9px Roboto,sans-serif; letter-spacing:.01em; }
 
 .openPlanningSlot h4 { margin:2px 0 0; color:#6d6359; font:600 13px Georgia,serif; }
 

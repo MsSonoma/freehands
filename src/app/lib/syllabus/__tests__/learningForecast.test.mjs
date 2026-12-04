@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
 
-import { buildInstructionalForecastPlan, buildLearningForecastSnapshot, instructionalEvidenceContext, instructionalSlotsForWeek, instructionalWeekIsFilled } from '../learningForecast.mjs'
+import { buildInstructionalForecastPlan, buildLearningForecastSnapshot, filterEvidenceResponsiveProposals, filterRedundantCurriculumGroupProposals, instructionalEvidenceContext, instructionalSlotsForWeek, instructionalWeekHasAnyPlan, instructionalWeekHasCompleteEvidence, instructionalWeekIsFilled } from '../learningForecast.mjs'
 import { forecastCarryLessonKey, lessonGenerationPresentation } from '../lessonGenerationState.mjs'
 import { aggregateFacilitatorEvidenceSession } from '../../masteryEvidence/reporting.js'
 import { createLearningForecastProposal } from '../learningForecast.server.mjs'
@@ -503,26 +503,24 @@ test('model output cannot recast Slate follow-up work as instructional lessons',
   }), /authority boundary/)
 })
 
-test('an existing week stays stable and forecasting the next week extends the same proposal', async () => {
+test('a filled prior week does not advance the forecast until its lessons have learner evidence', async () => {
   const repository = forecastRepository({ forecast: [item({ planned_date: '2026-08-31' })] })
   let modelCalls = 0
   const generateItems = async ({ slots }) => { modelCalls++; return slots.map((slot) => ({ title: `${slot.subject} direction`, description: `Plan ${slot.subject} deliberately.`, planning_move: 'branch', strand: 'physical science' })) }
   const invoke = (targetWeekStart, automatic = false) => createLearningForecastProposal({ repository, facilitatorId: FACILITATOR, learnerId: LEARNER, expectedActiveRevisionId: ACTIVE, reports: evidence(), generateItems, now: NOW, targetWeekStart, automatic })
   const first = await invoke('2026-08-31')
   assert.equal(first.reused, false)
-  const firstLineages = new Set(first.forecast_items.map((row) => row.lineage_id))
   const second = await invoke('2026-08-31')
   assert.equal(second.reused, true)
   assert.equal(modelCalls, 1)
-  const extended = await invoke('2026-09-07', true)
-  assert.equal(extended.reused, false)
-  assert.equal(modelCalls, 2)
-  assert.ok([...firstLineages].every((lineage) => extended.forecast_items.some((row) => row.lineage_id === lineage)))
-  assert.ok(extended.forecast_items.some((row) => String(row.planned_date).startsWith('2026-09-07')))
+  const blocked = await invoke('2026-09-07', true)
+  assert.equal(blocked.kind, 'no_action')
+  assert.equal(blocked.reason, 'prior_week_evidence_open')
+  assert.equal(modelCalls, 1)
   assert.equal(repository.state.revisions.filter((row) => row.proposal_kind === 'learning_forecast' && !row.activated_at).length, 1)
 })
 
-test('automatic current-week refresh rolls forward when the current week is already filled', async () => {
+test('automatic current-week refresh does not roll forward on calendar occupancy alone', async () => {
   const repository = forecastRepository({
     forecast: [
       item({
@@ -562,11 +560,9 @@ test('automatic current-week refresh rolls forward when the current week is alre
     automatic: true,
   })
 
-  assert.equal(result.kind, 'proposal')
-  assert.equal(result.target_week_start, '2026-09-07')
-  assert.equal(result.reused, false)
-  assert.equal(calls, 1)
-  assert.ok(result.forecast_items.some((row) => String(row.planned_date).startsWith('2026-09-07')))
+  assert.equal(result.kind, 'no_action')
+  assert.equal(result.target_week_start, '2026-08-31')
+  assert.equal(calls, 0)
 })
 
 test('automatic next-week forecasting waits for prior-week coverage and farther weeks require confirmation', async () => {
@@ -575,7 +571,7 @@ test('automatic next-week forecasting waits for prior-week coverage and farther 
   const generateItems = async ({ slots }) => { calls++; return slots.map((slot) => ({ title: `${slot.subject} idea`, description: `Teach ${slot.subject}.` })) }
   const blocked = await createLearningForecastProposal({ repository: openRepository, facilitatorId: FACILITATOR, learnerId: LEARNER, expectedActiveRevisionId: ACTIVE, reports: [], generateItems, now: NOW, targetWeekStart: '2026-09-07', automatic: true })
   assert.equal(blocked.kind, 'no_action')
-  assert.equal(blocked.reason, 'prior_week_open')
+  assert.equal(blocked.reason, 'prior_week_evidence_open')
   assert.equal(calls, 0)
 
   await assert.rejects(createLearningForecastProposal({ repository: openRepository, facilitatorId: FACILITATOR, learnerId: LEARNER, expectedActiveRevisionId: ACTIVE, reports: [], generateItems, now: NOW, targetWeekStart: '2026-09-14', automatic: true }), { code: 'FORECAST_CONFIRMATION_REQUIRED' })
@@ -1420,4 +1416,120 @@ test('a versioned complete skill map preserves an integrated requirement-level v
   }
   const guidance = { subjects: { math: { candidates: [candidate], deferred_group_keys: [] } } }
   assert.deepEqual(filterDeferredCurriculumProposals([item], guidance, { today: '2026-11-30', weekStart: '2026-11-30' }), [item])
+})
+
+test('a planned instructional week requires actual evidence from every scheduled subject before advancing', () => {
+  const revision = activeRevision()
+  const mathOnly = [{
+    placement_kind: 'actual', actual_kind: 'completed', planned_date: '2026-08-31',
+    subject: 'math', sort_order: 0, actual_at: '2026-08-31T15:00:00.000Z',
+  }]
+  assert.equal(instructionalWeekHasAnyPlan({
+    activeRevision: revision,
+    proposedForecastItems: [item({ planned_date: '2026-08-31', subject: 'math' })],
+    weekStart: '2026-08-31',
+  }), true)
+  assert.equal(instructionalWeekHasCompleteEvidence({ activeRevision: revision, timelineItems: mathOnly, weekStart: '2026-08-31' }), false)
+  assert.equal(instructionalWeekHasCompleteEvidence({
+    activeRevision: revision,
+    timelineItems: [...mathOnly, {
+      placement_kind: 'actual', actual_kind: 'incomplete', planned_date: '2026-09-01',
+      subject: 'science', sort_order: 0, actual_at: '2026-09-01T15:00:00.000Z',
+    }],
+    weekStart: '2026-08-31',
+  }), true)
+})
+
+test('new prior-week evidence reopens only the matching subject forecast and preserves materialized work', () => {
+  const math = {
+    origin: 'learning_forecast', lesson_key: null, subject: 'math', planned_date: '2026-09-07',
+    metadata: { learning_forecast: { reforecast_after_prior_week_evidence: true } },
+  }
+  const science = { ...math, subject: 'science' }
+  const materializedMath = { ...math, lesson_key: 'generated/math.json' }
+  const filtered = filterEvidenceResponsiveProposals([math, science, materializedMath], {
+    proposalCreatedAt: '2026-08-30T15:00:00.000Z',
+    weekStart: '2026-09-07',
+    timelineItems: [{
+      placement_kind: 'actual', actual_kind: 'completed', subject: 'math',
+      planned_date: '2026-08-31', actual_at: '2026-08-31T16:00:00.000Z',
+    }],
+  })
+  assert.deepEqual(filtered, [science, materializedMath])
+})
+
+test('redundant broad curriculum-group proposals are removed while explicit progression is preserved', () => {
+  const make = (subject, group, plannedDate, title, instructionalChange = null) => ({
+    origin: 'learning_forecast', lesson_key: null, subject, planned_date: plannedDate, title,
+    metadata: { learning_forecast: { instructional_change: instructionalChange, curriculum_guidance: { planning_group_key: group } } },
+  })
+  const civicsFirst = make('social studies', 'social-studies:civics', '2026-12-03', 'Rights and Responsibilities')
+  const civicsRepeat = make('social studies', 'social-studies:civics', '2026-12-10', 'How Communities Make Decisions')
+  const researchFirst = make('language arts', 'language-arts:research-speaking', '2026-12-02', 'Comparing Sources')
+  const researchNext = make('language arts', 'language-arts:research-speaking', '2026-12-09', 'Build a Research Presentation', 'Move from source comparison to organizing a claim with evidence.')
+  assert.deepEqual(filterRedundantCurriculumGroupProposals([civicsFirst, civicsRepeat, researchFirst, researchNext]), [civicsFirst, researchFirst, researchNext])
+})
+
+test('future proposal items are marked provisional until the prior week has evidence', () => {
+  const active = activeRevision()
+  const future = item({
+    planned_date: '2026-09-07',
+    origin: 'learning_forecast',
+    metadata: { learning_forecast: { planning_move: 'branch' } },
+  })
+  const plan = {
+    proposal_key: 'provisional-future-test',
+    target_week_start: '2026-08-31',
+    target_week_end: '2026-09-06',
+    unfilled_slots: [],
+    carry_suggestions: [],
+  }
+  const built = buildLearningForecastSnapshot({
+    activeRevision: active,
+    forecastItems: [],
+    existingProposalItems: [future],
+    plan,
+    generatedItems: [],
+    today: '2026-08-31',
+  })
+  assert.equal(built.snapshot.forecast_items[0].metadata.learning_forecast.reforecast_after_prior_week_evidence, true)
+})
+
+test('a full current-week proposal is cleaned and future items remain provisional without changing the active syllabus', async () => {
+  const repository = forecastRepository({ forecast: [] })
+  const priorProposal = {
+    ...activeRevision(),
+    id: 'proposal-old',
+    revision_number: 2,
+    base_revision_id: ACTIVE,
+    proposal_kind: 'learning_forecast',
+    proposal_key: 'old-forecast',
+    created_at: '2026-08-30T12:00:00.000Z',
+    activated_at: null,
+  }
+  repository.state.revisions.push(priorProposal)
+  const proposalItems = [
+    item({ id: 'current-math', lineage_id: LINEAGE_A, revision_id: priorProposal.id, planned_date: '2026-08-31', subject: 'math', origin: 'learning_forecast', title: 'Current math' }),
+    item({ id: 'current-science', lineage_id: LINEAGE_B, revision_id: priorProposal.id, planned_date: '2026-09-01', subject: 'science', origin: 'learning_forecast', title: 'Current science' }),
+    item({ id: 'future-math', lineage_id: LINEAGE_C, revision_id: priorProposal.id, planned_date: '2026-09-07', subject: 'math', origin: 'learning_forecast', title: 'Future math', metadata: { learning_forecast: { planning_move: 'branch' } } }),
+  ]
+  repository.state.forecast.push(...proposalItems)
+  const result = await createLearningForecastProposal({
+    repository,
+    facilitatorId: FACILITATOR,
+    learnerId: LEARNER,
+    expectedActiveRevisionId: ACTIVE,
+    reports: [],
+    generateItems: async () => { throw new Error('No new slot should be generated') },
+    now: NOW,
+    targetWeekStart: '2026-08-31',
+  })
+  assert.equal(result.kind, 'proposal')
+  assert.equal(result.reused, false)
+  assert.equal(repository.state.syllabus.active_revision_id, ACTIVE)
+  assert.equal(repository.state.writes, 1)
+  const future = result.forecast_items.find((row) => row.lineage_id === LINEAGE_C)
+  assert.equal(future.metadata.learning_forecast.reforecast_after_prior_week_evidence, true)
+  assert.ok(result.forecast_items.some((row) => row.lineage_id === LINEAGE_A))
+  assert.ok(result.forecast_items.some((row) => row.lineage_id === LINEAGE_B))
 })
