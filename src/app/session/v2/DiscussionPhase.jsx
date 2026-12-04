@@ -48,6 +48,7 @@ export class DiscussionPhase {
   #lessonData     = null;
   #grade          = '';
   #openingProbe = null;
+  #baselinePrefetch = null;
   #scriptedGreeting = null;
   #scriptedPlaying = false;
   #sentenceRequests = new Map();
@@ -90,6 +91,7 @@ export class DiscussionPhase {
     this.#grade       = options.grade       || '';
     this.openingGreetingAlreadyPlayed = Boolean(options.openingGreetingAlreadyPlayed);
     this.#openingProbe = options.openingProbe || null;
+    this.#baselinePrefetch = options.baselinePrefetch || null;
     this.#scriptedGreeting = options.scriptedGreeting || null;
 
     if (!this.#audioEngine) throw new Error('DiscussionPhase requires audioEngine');
@@ -656,6 +658,7 @@ export class DiscussionPhase {
 
   destroy() {
     this.#destroyed = true;
+    this.#baselinePrefetch?.cancel();
     ++this.#submitGen;
     ++this.#sentenceSpeechGeneration;
     if (this.#scriptedPlaying) { try { this.#audioEngine.stop(); } catch {} }
@@ -697,6 +700,14 @@ export class DiscussionPhase {
 
   async #fetchObjectives() {
     try {
+      const prepared = this.#baselinePrefetch ? await this.#baselinePrefetch.goals : null;
+      if (this.#destroyed) return;
+      if (prepared) {
+        this.#objectives = prepared.objectives;
+        this.#objectiveClues = Array.isArray(prepared.clues) && prepared.clues.length === prepared.objectives.length
+          ? prepared.clues : prepared.objectives.map((_, index) => 'Goal ' + (index + 1));
+        return;
+      }
       if (this.#lessonData) {
         const res = await fetch(WEBB_OBJECTIVES_URL, {
           method: 'POST',
@@ -720,7 +731,10 @@ export class DiscussionPhase {
 
   async #fetchOverviewText() {
     let overviewText = `Hi ${this.#learnerName}, let's explore ${this.#lessonTitle} together!`;
-    try {
+    const prepared = this.#baselinePrefetch ? await this.#baselinePrefetch.overview : null;
+    if (this.#destroyed) return '';
+    if (prepared) overviewText = prepared;
+    else try {
       const vocab = this.#lessonData?.vocab || [];
       const res = await fetch(SONOMA_DISCUSSION_URL, {
         method: 'POST',

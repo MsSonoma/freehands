@@ -52,6 +52,7 @@ import SessionLearnerSettingsOverlay from '@/app/facilitator/learners/components
 import GamesOverlay from '../components/games/GamesOverlay';
 import EventBus from './EventBus';
 import { loadLesson, fetchTTS } from './services';
+import { prefetchSonomaDiscussionDuringBaseline } from './sonomaBaselineDiscussionPrefetch.mjs';
 import { SONOMA_SCRIPTED_OPENING } from './sonomaScriptedOpening.mjs';
 import { ttsCache } from '../utils/ttsCache';
 import { formatMcOptions, isMultipleChoice, isTrueFalse, formatQuestionForSpeech, ensureQuestionMark } from '../utils/questionFormatting';
@@ -827,6 +828,11 @@ function SessionPageV2Inner() {
   const baselineInstructionTargetRef = useRef(null);
   const baselineGreetingPlayedRef = useRef(false);
   const freshDiscussionRef = useRef(false);
+  const baselineDiscussionPrefetchRef = useRef(null);
+  useEffect(() => () => {
+    baselineDiscussionPrefetchRef.current?.task.cancel();
+    baselineDiscussionPrefetchRef.current = null;
+  }, [lessonId, learnerIdParam, occurrenceIdParam]);
   const baselineResponsesRef = useRef([]);
   
   const [comprehensionState, setComprehensionState] = useState('idle');
@@ -1179,6 +1185,8 @@ function SessionPageV2Inner() {
 
   const fenceInstructionalExecution = useCallback((reason = 'ownership-lost') => {
     executionFencedRef.current = true;
+    baselineDiscussionPrefetchRef.current?.task.cancel();
+    baselineDiscussionPrefetchRef.current = null;
     if (typeof window !== 'undefined') window.__PREVENT_SNAPSHOT_SAVE__ = true;
     try { snapshotServiceRef.current?.fenceWrites?.(reason); } catch {}
     try { timerServiceRef.current?.pause?.(); } catch {}
@@ -5966,7 +5974,13 @@ function SessionPageV2Inner() {
       ? savedDiscData.sentenceKey
       : null;
 
+    const plannedDuringBaseline = baselineDiscussionPrefetchRef.current;
+    baselineDiscussionPrefetchRef.current = null;
+    const baselinePrefetch = !isDiscussionResume && plannedDuringBaseline && plannedDuringBaseline.lesson === lessonData &&
+      plannedDuringBaseline.executionId === trackedExecutionSessionIdRef.current ? plannedDuringBaseline.task : null;
+    if (!baselinePrefetch) plannedDuringBaseline?.task.cancel();
     const phase = new DiscussionPhase({
+      baselinePrefetch,
       audioEngine: audioEngineRef.current,
       eventBus: eventBusRef.current,
       learnerName: learnerName,
@@ -7841,14 +7855,23 @@ function SessionPageV2Inner() {
     setBaselineAnswer('');
     setBaselineMessage("Before we start, I want to see what you already know. It's completely okay if you don't know this yet.");
     setBaselineState(savedResponses.length === 0 ? 'greeting' : 'awaiting-response');
+    // Start only read-only preparation; do not await it or send baseline work.
+    if (selectedItems.length && (!target || target === 'idle' || target === 'discussion') &&
+        !executionFencedRef.current && trackedExecutionSessionIdRef.current && instructionalLessonView &&
+        !baselineDiscussionPrefetchRef.current) {
+      baselineDiscussionPrefetchRef.current = {
+        lesson: lessonData, executionId: trackedExecutionSessionIdRef.current,
+        task: prefetchSonomaDiscussionDuringBaseline({ lesson: instructionalLessonView, prefetchSpeech: text => ttsCache.prefetch(text) }),
+      };
+    }
+    if (selectedItems.length) baselineGreetingPlayedRef.current = true;
     if (savedResponses.length === 0) {
-      baselineGreetingPlayedRef.current = true;
       const learnerName = (typeof window !== 'undefined' ? localStorage.getItem('learner_name') : null) || 'friend';
       await speakBaselineText(`Hello, ${learnerName}. Before we begin our lesson, I have two questions to see what you already know. It's okay if you don't know the answers yet.`, lessonOpeningProbeRef.current);
     }
     setBaselineState('awaiting-response');
     await presentBaselineItem(startIndex, selectedItems[startIndex], { speak: true });
-  }, [presentBaselineItem, speakBaselineText]);
+  }, [presentBaselineItem, speakBaselineText, lessonData, instructionalLessonView]);
 
   const handleBaselineRepeat = useCallback(async () => {
     const item = baselinePlanRef.current?.selectedItems?.[baselineIndexRef.current];
@@ -8081,6 +8104,8 @@ function SessionPageV2Inner() {
     const target = normalizeResumePhase(resolvedPhase);
     // The session's initial Begin also authorizes the first discussion start.
     // Do not require a second Begin after the baseline assessment.
+    baselineDiscussionPrefetchRef.current?.task.cancel();
+    baselineDiscussionPrefetchRef.current = null;
     baselineGreetingPlayedRef.current = false;
     freshDiscussionRef.current = !target || target === 'idle';
     let assessmentIsolation = assessmentIsolationRef.current;

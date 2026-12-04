@@ -636,6 +636,7 @@
   "lesson-assessment-architecture": {
     "file": "lesson-assessment-architecture.md",
     "systems": [
+      "discussion preparation during baseline",
       "teacher recorded greeting and protected preparation",
       "scripted Sonoma greeting and one-clip lookahead",
       "first spoken line timing",
@@ -660,7 +661,7 @@
       "saved-answer retry",
       "ungraded evaluator outage"
     ],
-    "last_updated": "2026-12-04T02:19:39Z",
+    "last_updated": "2026-12-04T02:22:47Z",
     "status": "canonical"
   },
   "session-takeover": {

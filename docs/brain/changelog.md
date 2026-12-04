@@ -1,3 +1,4 @@
+2026-12-04T02:22:47Z | Codex | Preload Sonoma overview and goals during baseline without exposing answers or delaying assessment. [#lesson-assessment-architecture: baseline handoff]
 2026-12-04T02:19:39Z | Codex | Give Slate and Webb recorded greetings with a nonblocking handoff to authorized teaching. [#lesson-assessment-architecture: teacher openings] [#api-routes: protected preparation]
 2026-12-04T02:09:58Z | Codex | Restore the bundled Sonoma greeting and one-clip lookahead without opening chat early. [#lesson-assessment-architecture: scripted opening, rolling prefetch]
 2026-12-04T02:02:14Z | Codex | Separate setup, model, synthesis and audio-start timing without student fields. [#api-routes: temporary metrics] [#lesson-assessment-architecture: first voice]
