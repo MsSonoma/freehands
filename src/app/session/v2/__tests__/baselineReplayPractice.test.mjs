@@ -4,7 +4,7 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { transform } from 'next/dist/build/swc/index.js';
-import { BASELINE_REPLAY_MODE, buildBaselinePlan, getUnscoredBaselineReplayPlan } from '../../../lib/masteryEvidence/baseline.js';
+import { BASELINE_REPLAY_MODE, BASELINE_STATUSES, BASELINE_UNAVAILABLE_REASONS, buildBaselinePlan, getUnscoredBaselineReplayPlan, hasInstructionBegunFromSnapshot } from '../../../lib/masteryEvidence/baseline.js';
 
 const questions = [
   { question: 'What is two plus four?', answer: 'six' },
@@ -21,8 +21,7 @@ test('Dad-like restart replays the two seen questions but still has no scored ba
   assert.equal(seen.reason, 'prior_exposure');
   assert.deepEqual(seen.selectedItems, []);
   assert.equal(seen.baselineItemCount, 0);
-  assert.equal(getUnscoredBaselineReplayPlan(seen), null);
-  const replay = getUnscoredBaselineReplayPlan(seen, { intentionalRestart: true });
+  const replay = getUnscoredBaselineReplayPlan(seen);
   assert.equal(replay.mode, BASELINE_REPLAY_MODE);
   assert.deepEqual(replay.selectedItems.map(item => item.question), questions.map(item => item.question));
   assert.ok(replay.selectedItems.every(item => !Object.hasOwn(item, 'evidence_purpose')));
@@ -32,11 +31,11 @@ test('fresh questions stay in the baseline, and overlapping items are not offere
   const fresh = await buildBaselinePlan(args);
   const partial = await buildBaselinePlan({ ...args, priorExposedKeys: keysFor(fresh.candidateIdentities.slice(0, 1)) });
   assert.equal(partial.baselineItemCount, 1);
-  assert.equal(getUnscoredBaselineReplayPlan(partial, { intentionalRestart: true }), null);
+  assert.equal(getUnscoredBaselineReplayPlan(partial), null);
   const shared = { ...args, phaseSets: { worksheet: [questions[0]] }, priorExposedKeys: keysFor(fresh.candidateIdentities) };
-  const replay = getUnscoredBaselineReplayPlan(await buildBaselinePlan(shared), { intentionalRestart: true });
+  const replay = getUnscoredBaselineReplayPlan(await buildBaselinePlan(shared));
   assert.deepEqual(replay.selectedItems.map(item => item.question), [questions[1].question]);
-  assert.equal(getUnscoredBaselineReplayPlan({ status: 'unavailable', reason: 'evidence_unavailable', replayItems: questions }, { intentionalRestart: true }), null);
+  assert.equal(getUnscoredBaselineReplayPlan({ status: 'unavailable', reason: 'evidence_unavailable', replayItems: questions }), null);
 });
 
 test('replay presentation, repeat, advance, and skip bypass grading, snapshots, and evidence', () => {
@@ -103,4 +102,43 @@ test('replay question card renders, and Skip practice hands off only unscored re
   const normal = renderCard(React, { ...fixture, baselinePlan: { selectedItems: questions } });
   assert.match(renderToStaticMarkup(normal), /Before we start/);
   assert.equal(findSkip(normal), null);
+});
+
+test('a fresh reopen with both baseline items seen shows practice; a real resume does not', async () => {
+  const page = readFileSync(new URL('../SessionPageV2.jsx', import.meta.url), 'utf8');
+  const start = page.indexOf('const markBaselineUnavailableAndBegin = async');
+  const end = page.indexOf('  const handleStartSessionClick =', start);
+  assert.ok(start >= 0 && end > start);
+  const opening = page.slice(start, end).trim().replace(/\};$/, '');
+  const fresh = await buildBaselinePlan(args);
+  const calls = [];
+  const fixture = {
+    ...args, lessonId: '', target: null, options: {}, authorizedOccurrenceId: 'ordinary-occurrence',
+    snapshotServiceRef: { current: { snapshot: null } },
+    hasInstructionBegunFromSnapshot,
+    buildAllPhaseSets: () => ({}),
+    buildRetentionPlan: async () => ({ candidateIdentities: [] }),
+    RETENTION_EVIDENCE_PURPOSE: 'retention',
+    RETENTION_QUALIFICATION_STATUSES: { ELIGIBLE: 'eligible' },
+    BASELINE_EVIDENCE_PURPOSE: 'baseline',
+    BASELINE_STATUSES, BASELINE_UNAVAILABLE_REASONS,
+    buildBaselinePlan, getUnscoredBaselineReplayPlan,
+    sessionLearnerIdRef: { current: 'dad-fixture' }, trackedSessionIdForEvidence: 'fixture-run',
+    evidenceClientForBaseline: { checkPriorExposure: async () => ({ ok: true, exposedKeys: keysFor(fresh.candidateIdentities) }) },
+    masteryEvidenceClientRef: { current: { updateBaselineStatus: status => calls.push(['baseline-write', status]) } },
+    activateBaseline: plan => calls.push(['questions', plan.mode, plan.selectedItems.length]),
+    beginInstruction: phase => calls.push(['instruction', phase]),
+  };
+  const execute = new Function(...Object.keys(fixture), 'return (async () => {' + opening + '})();');
+  const run = inputs => execute(...Object.values(inputs));
+  await run(fixture);
+  assert.deepEqual(calls, [['questions', BASELINE_REPLAY_MODE, 2]]);
+  calls.length = 0;
+  await run({ ...fixture, target: 'test' });
+  assert.deepEqual(calls.map(call => call[0]), ['baseline-write', 'instruction']);
+  assert.equal(calls[1][1], 'test');
+  calls.length = 0;
+  await run({ ...fixture, snapshotServiceRef: { current: { snapshot: { currentPhase: 'test' } } } });
+  assert.deepEqual(calls.map(call => call[0]), ['baseline-write', 'instruction']);
+  assert.equal(calls[0][1].baselineUnavailableReason, BASELINE_UNAVAILABLE_REASONS.LEGACY_OR_AMBIGUOUS_SNAPSHOT);
 });

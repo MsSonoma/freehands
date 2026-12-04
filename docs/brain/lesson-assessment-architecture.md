@@ -2,7 +2,7 @@
 
 ## Restart practice versus baseline
 
-A deliberate Start Over or facilitator-created restart still prefers a valid unseen baseline. If prior exposure leaves no eligible fresh items, offer up to two previously seen, non-overlapping questions as visibly unscored practice, with a direct skip to instruction. Do not route their presentation, repeats, answers, or completion into baseline state, assessment snapshots, grading, transcripts, or mastery evidence. The replay does not create or overwrite a baseline result; eligibility still reports prior_exposure. Normal openings and real resumes do not gain this replay, and a partial valid fresh baseline stays scored as before.
+Any pre-instruction opening, including a deliberate restart or reopening after a reload with no instructional checkpoint, prefers a valid unseen baseline. If prior exposure leaves no eligible fresh items, offer up to two previously seen, non-overlapping questions as visibly unscored practice, with a direct skip to instruction. Do not route their presentation, repeats, answers, or completion into baseline state, assessment snapshots, grading, transcripts, or mastery evidence. The replay does not create or overwrite a baseline result; eligibility still reports prior_exposure. A real resume never inserts replay; qualifying retention still runs first, and a partial valid fresh baseline stays scored as before.
 
 The replay question card owns its Skip practice styling independently of the opening activities. Its regression test renders the actual replay and baseline branches and checks the skip handoff.
 

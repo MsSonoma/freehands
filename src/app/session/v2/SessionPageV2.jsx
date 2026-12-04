@@ -8386,9 +8386,8 @@ function SessionPageV2Inner() {
         return;
       }
 
-      const replayPlan = getUnscoredBaselineReplayPlan(plan, {
-        intentionalRestart: options?.restartSavedAttempt === true || String(authorizedOccurrenceId || '').startsWith('restart:'),
-      });
+      // A fresh reopen can lose the Start Over click, without having begun instruction.
+      const replayPlan = getUnscoredBaselineReplayPlan(plan);
       if (replayPlan) {
         await activateBaseline(replayPlan);
         return;

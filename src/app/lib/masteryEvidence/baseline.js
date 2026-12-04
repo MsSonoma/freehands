@@ -241,10 +241,10 @@ export async function buildBaselinePlan({
   };
 }
 
-// A new baseline remains preferred. Only an intentional restart can replay
-// seen items when no clean baseline is available for that reason.
-export function getUnscoredBaselineReplayPlan(plan, { intentionalRestart = false } = {}) {
-  if (!intentionalRestart || plan?.status !== BASELINE_STATUSES.UNAVAILABLE ||
+// A new baseline remains preferred. On a pre-instruction opening, verified
+// prior exposure can fall back to optional practice, including after a refresh.
+export function getUnscoredBaselineReplayPlan(plan) {
+  if (plan?.status !== BASELINE_STATUSES.UNAVAILABLE ||
       plan.reason !== BASELINE_UNAVAILABLE_REASONS.PRIOR_EXPOSURE ||
       !Array.isArray(plan.replayItems) || !plan.replayItems.length) return null;
   return { mode: BASELINE_REPLAY_MODE, selectedItems: plan.replayItems.slice(0, 2) };

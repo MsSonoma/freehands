@@ -295,7 +295,7 @@
   "mastery-evidence": {
     "file": "mastery-evidence.md",
     "systems": [
-      "unscored restart replay of previously seen baseline questions",
+      "unscored opening replay of previously seen baseline questions",
       "learning_evidence_sessions",
       "learning_evidence_events",
       "/api/evidence",
@@ -665,7 +665,7 @@
       "saved-answer retry",
       "ungraded evaluator outage"
     ],
-    "last_updated": "2026-12-04T03:08:30Z",
+    "last_updated": "2026-12-04T03:14:08Z",
     "status": "canonical"
   },
   "session-takeover": {
