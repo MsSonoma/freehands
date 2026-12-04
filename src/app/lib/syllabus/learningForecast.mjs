@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { addSyllabusDays, startOfSyllabusWeek } from './timeline.mjs'
-import { subjectBalancedInstructionalEvidenceContext } from './evidenceProjection.mjs'
+import { instructionalSubjectKey, projectInstructionalEvidenceReport, subjectBalancedInstructionalEvidenceContext } from './evidenceProjection.mjs'
 import { buildSubjectBreadthContext, forecastPlanningMetadata } from './learningBreadth.mjs'
 import { noSchoolDateSet } from './noSchoolDates.mjs'
 import { instructionalOccupiedSlotKeys } from './dayOffMoves.mjs'
@@ -9,6 +9,7 @@ import { instructionalForecastWindow } from './forecastWindow.mjs'
 export { instructionalEvidenceContext } from './evidenceProjection.mjs'
 export { buildSubjectBreadthContext } from './learningBreadth.mjs'
 
+const ATTEMPT_OUTCOMES = new Set(['completed', 'incomplete', 'concluded'])
 const DAY_KEYS = Object.freeze(['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'])
 
 function clean(value) { return String(value || '').trim() }
@@ -344,7 +345,7 @@ export function instructionalWeekHasCompleteEvidence({ activeRevision, timelineI
   const observed = new Set((timelineItems || [])
     .filter((item) => item?.placement_kind === 'actual'
       && item?.historical_record !== true
-      && ['completed', 'incomplete'].includes(item?.actual_kind))
+      && ATTEMPT_OUTCOMES.has(item?.actual_kind))
     .map((item) => `${clean(item.scheduled_date || item.planned_date).slice(0, 10)}:${subjectKey(item.subject)}`))
   return slots.every((slot) => observed.has(`${slot.planned_date}:${subjectKey(slot.subject)}`))
 }
@@ -357,7 +358,7 @@ export function filterEvidenceResponsiveProposals(items = [], { timelineItems = 
   for (const item of timelineItems || []) {
     if (item?.placement_kind !== 'actual'
       || item?.historical_record === true
-      || !['completed', 'incomplete'].includes(item?.actual_kind)
+      || !ATTEMPT_OUTCOMES.has(item?.actual_kind)
       || clean(item.planned_date).slice(0, 10) >= start) continue
     const observedAt = Date.parse(item.actual_at || item.completed_at || item.started_at || '')
     const subject = subjectKey(item.subject)
@@ -376,6 +377,51 @@ export function filterEvidenceResponsiveProposals(items = [], { timelineItems = 
     const since = Date.parse(learning.reforecast_after_prior_week_evidence_since || proposalCreatedAt || '')
     const latestEvidence = latestEvidenceBySubject.get(subjectKey(item.subject)) || 0
     return !Number.isFinite(since) || latestEvidence <= since
+  })
+}
+
+// A stored key covers only bounded subject evidence, not the plan or its occupied slots.
+function subjectEvidenceKeys(reports = []) {
+  const subjects = new Map()
+  for (const report of reports || []) {
+    if (report?.session?.completion_state === 'in_progress') continue
+    const projected = projectInstructionalEvidenceReport(report)
+    const subject = instructionalSubjectKey(projected?.lesson?.subject)
+    if (!subject) continue
+    const entries = subjects.get(subject) || []
+    if (entries.length >= 8) continue
+    entries.push({ projected, endedAt: Date.parse(report?.session?.ended_at || '') })
+    subjects.set(subject, entries)
+  }
+  return new Map([...subjects].map(([subject, entries]) => [subject, {
+    key: createHash('sha256').update(JSON.stringify(entries.map((entry) => entry.projected))).digest('hex'),
+    latestAt: Math.max(0, ...entries.map((entry) => entry.endedAt).filter(Number.isFinite)),
+  }]))
+}
+
+const EMPTY_SUBJECT_EVIDENCE_KEY = createHash('sha256').update('[]').digest('hex')
+
+// Only untouched suggestions in the requested week can be reopened. The
+// caller separately protects lineages with a materialization receipt.
+export function filterSubjectEvidenceDrafts(items = [], { reports = [], today, weekStart, proposalCreatedAt } = {}) {
+  const start = startOfSyllabusWeek(weekStart)
+  const end = start ? addSyllabusDays(start, 6) : ''
+  if (!start) return items
+  const bySubject = subjectEvidenceKeys(reports)
+  const createdAt = Date.parse(proposalCreatedAt || '')
+  return items.filter((item) => {
+    const date = clean(item?.planned_date).slice(0, 10)
+    const metadata = item?.metadata || {}
+    const learning = metadata.learning_forecast || {}
+    if (date < start || date > end || date < today
+      || item?.origin !== 'learning_forecast' || item?.lesson_key
+      || metadata.learning_forecast_replacement || learning.carry_existing_lesson_key) return true
+    const evidence = bySubject.get(instructionalSubjectKey(item.subject))
+    if (!evidence) return true
+    if (learning.subject_evidence_key) return evidence.key === learning.subject_evidence_key
+    // Existing drafts without a key only reopen on evidence provably newer
+    // than their creation, never just because a fingerprint wasn't stored.
+    return !learning.proposal_key || !Number.isFinite(createdAt) || evidence.latestAt <= createdAt
   })
 }
 
@@ -444,6 +490,7 @@ export function buildInstructionalForecastPlan({ activeRevision, forecastItems =
     carry_suggestions: carryPlan.suggestions,
     deferred_lessons: deferredLessons,
     evidence_context: evidenceContext,
+    subject_evidence_keys: Object.fromEntries([...subjectEvidenceKeys(reports)].map(([subject, evidence]) => [subject, evidence.key])),
     subject_breadth: subjectBreadth,
     curriculum_guidance: curriculumGuidance,
   }
@@ -498,6 +545,7 @@ export function buildLearningForecastSnapshot({ activeRevision, forecastItems = 
           proposal_key: plan.proposal_key,
           base_revision_id: activeRevision.id,
           target_week_start: plan.target_week_start,
+          subject_evidence_key: plan.subject_evidence_keys?.[instructionalSubjectKey(slot.subject)] || EMPTY_SUBJECT_EVIDENCE_KEY,
           ...planningMetadata,
           ...(curriculumGuidance ? { curriculum_guidance: curriculumGuidance } : {}),
         },

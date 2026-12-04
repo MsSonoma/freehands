@@ -1,5 +1,6 @@
 'use client'
-import { useEffect, useMemo, useState, Suspense } from 'react'
+import { useEffect, useMemo, useRef, useState, Suspense } from 'react'
+import { useSyllabusLiveUpdates } from '@/app/hooks/useSyllabusLiveUpdates'
 import { useRouter } from 'next/navigation'
 import { getSupabaseClient } from '@/app/lib/supabaseClient'
 import { featuresForTier, resolveEffectiveTier } from '@/app/lib/entitlements'
@@ -275,58 +276,48 @@ function LessonsPageInner(){
     return () => clearTimeout(timer)
   }, [])
 
+  const liveSyllabusRead = useRef(null)
   useEffect(() => {
     if (!learnerId || isDemoLearnerId(learnerId)) {
       setSyllabusRead({ learnerId: learnerId || '', status: learnerId ? 'ready' : 'idle', payload: null, error: '' })
-      return
+      return undefined
     }
     let cancelled = false
+    let inFlight = null
     const controller = new AbortController()
-    setSyllabusRead((current) => beginSyllabusRead(current, learnerId))
-    loadLearnerSyllabus({
-      learnerId,
-      getSession: () => getSupabaseClient()?.auth.getSession(),
-      signal: controller.signal,
-    }).then((payload) => {
-      if (!cancelled) setSyllabusRead((current) => finishSyllabusRead(current, learnerId, { payload }))
-    }).catch((cause) => {
-      if (!cancelled) setSyllabusRead((current) => finishSyllabusRead(current, learnerId, { error: cause?.message || 'Could not load the Syllabus', discardPayload: [401, 403].includes(cause?.status) }))
-    })
-    return () => { cancelled = true; controller.abort() }
+    const load = () => {
+      setSyllabusRead((current) => beginSyllabusRead(current, learnerId))
+      const read = loadLearnerSyllabus({
+        learnerId,
+        getSession: () => getSupabaseClient()?.auth.getSession(),
+        signal: controller.signal,
+      }).then((payload) => {
+        if (!cancelled) setSyllabusRead((current) => finishSyllabusRead(current, learnerId, { payload }))
+      }).catch((cause) => {
+        if (!cancelled) setSyllabusRead((current) => finishSyllabusRead(current, learnerId, { error: cause?.message || 'Could not load the Syllabus', discardPayload: [401, 403].includes(cause?.status) }))
+      }).finally(() => { if (inFlight === read) inFlight = null })
+      inFlight = read
+      return read
+    }
+    const refresh = async (signal) => {
+      // If a socket hint arrived during the initial read, read again afterward.
+      if (inFlight) await inFlight
+      if (!cancelled && !signal.aborted) await load()
+    }
+    liveSyllabusRead.current = refresh
+    void load()
+    return () => {
+      cancelled = true
+      if (liveSyllabusRead.current === refresh) liveSyllabusRead.current = null
+      controller.abort()
+    }
   }, [learnerId, refreshTrigger])
 
-  // Revalidate the Syllabus when returning from a completed lesson or another tab.
-  // Daily Review readiness is a server projection, not cached browser progress.
-  useEffect(() => {
-    if (!learnerId) return
-    let lastReturn = 0
-    const onReturn = () => {
-      const now = Date.now()
-      if (document.visibilityState === 'hidden' || now - lastReturn < 1000) return
-      lastReturn = now
-      setRefreshTrigger((current) => current + 1)
-    }
-    window.addEventListener('focus', onReturn)
-    document.addEventListener('visibilitychange', onReturn)
-    return () => {
-      window.removeEventListener('focus', onReturn)
-      document.removeEventListener('visibilitychange', onReturn)
-    }
-  }, [learnerId])
-
-  // Poll for newly scheduled lessons every 30 seconds
-  useEffect(() => {
-    if (!learnerId) return
-
-    // DISABLED: Polling causes too many reloads, schedule changes are rare
-    // Users can manually refresh if needed
-    // const pollInterval = setInterval(() => {
-    //   console.log('[Learn Lessons] Polling for schedule changes')
-    //   setRefreshTrigger(prev => prev + 1)
-    // }, 30 * 1000) // 30 seconds
-
-    // return () => clearInterval(pollInterval)
-  }, [learnerId])
+  useSyllabusLiveUpdates({
+    learnerId,
+    enabled: Boolean(learnerId && !isDemoLearnerId(learnerId)),
+    refresh: (signal) => liveSyllabusRead.current?.(signal),
+  })
 
   // Clear pending golden key once the target lesson is detected as completed
 
@@ -366,7 +357,7 @@ function LessonsPageInner(){
         setGoldenKeySelected(false);
         setShowGoldenKeyToast(false);
       }
-    });
+    }, { audience: 'learner-home' });
   }, [learnerId]);
 
   useEffect(() => {

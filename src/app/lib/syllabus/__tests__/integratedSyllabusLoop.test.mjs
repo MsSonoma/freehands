@@ -69,7 +69,7 @@ function authoredIntent() {
 }
 
 function learningReport(outcome, occurredAt) {
-  return aggregateFacilitatorEvidenceSession({
+  const report = aggregateFacilitatorEvidenceSession({
     trackedSession: {
       id: `session-${outcome}`,
       lesson_id: SHARED_LESSON,
@@ -102,6 +102,8 @@ function learningReport(outcome, occurredAt) {
       },
     }],
   })
+  // The forecast route resolves subject and title from the owned lesson.
+  return { ...report, lesson: { ...report.lesson, subject: 'Math', title: 'Shared Fractions' } }
 }
 
 function integratedRepository() {
@@ -222,6 +224,8 @@ test('integrated educator intent, evidence, proposal identity, and exact existin
   assert.notEqual(reconsidered.proposal_revision.id, first.proposal_revision.id)
   assert.notEqual(reconsidered.proposal_revision.proposal_key, first.proposal_revision.proposal_key)
   assert.equal(contexts[1].evidence_summaries[0].independent, 'needs_recovery')
+  assert.equal(reconsidered.forecast_items.find((row) => row.subject === 'science').lineage_id, first.forecast_items.find((row) => row.subject === 'science').lineage_id)
+  assert.notEqual(reconsidered.forecast_items.find((row) => row.planned_date === '2026-08-31').lineage_id, first.forecast_items.find((row) => row.planned_date === '2026-08-31').lineage_id)
   assert.equal(repository.state.syllabus.active_revision_id, ACTIVE)
 
   const selected = reconsidered.forecast_items.find((row) => row.origin === 'learning_forecast' && row.subject === 'math')
@@ -356,5 +360,5 @@ test('forecast-lineage migration remains additive, nullable, exact, and non-dest
   assert.match(sql, /add column if not exists forecast_lineage_id uuid/i)
   assert.match(sql, /unique index[\s\S]*\(learner_id, forecast_lineage_id\)[\s\S]*where forecast_lineage_id is not null/i)
   assert.doesNotMatch(sql, /foreign key|references syllabus_forecast_items|delete from|truncate|drop table|alter column[^;]*not null/i)
-  assert.equal(createHash('sha256').update(fs.readFileSync(migration)).digest('hex'), 'e8f563d9198f0a89e2eb0d7c5945b648d5ec9c21823785461f3c048417ec9ae6')
+  assert.equal(createHash('sha256').update(sql.replace(/\r\n/g, '\n')).digest('hex'), 'e8f563d9198f0a89e2eb0d7c5945b648d5ec9c21823785461f3c048417ec9ae6')
 })

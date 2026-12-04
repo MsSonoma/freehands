@@ -1,5 +1,13 @@
 # Active Syllabus Lesson Timeline
 
+## Live updates on Learn and Facilitator
+
+The two open Syllabus documents subscribe to a learner-filtered Supabase Realtime signal. The signal table contains only learner ID, version, and change timestamp; owner-only RLS matches the current Syllabus API. Browser clients cannot write signals. Active planning changes, session starts/terminal events, and committed review changes invalidate the existing authorized read model. Session heartbeats and unadopted forecast revisions do not trigger invalidations.
+
+Socket events never carry lesson or answer data. Both screens re-fetch the scoped snapshot, coalesce bursts, and catch up on reconnect/focus; a slow fallback revalidates if the socket is unavailable. The facilitator view defers while a local editor or mutation is active and preserves the selected week. Duplicate snapshots and proposal-only differences do not kick off another forecast.
+
+When same-subject evidence changes, eligible untouched AI forecast drafts in the same week may be reconsidered. Bound, adopted, educator-edited/written, other-subject, and other-week slots remain protected. Ending an attempt is not independent mastery evidence.
+
 ## How It Works
 
 `composeSyllabusLessonTimeline()` builds the lesson occurrences shown for an active learner Syllabus. It is a pure composition layer: it reads already-loaded revision, association, schedule, session, event, supplemental artifact metadata, and legacy availability data without writing storage or changing educational intent.

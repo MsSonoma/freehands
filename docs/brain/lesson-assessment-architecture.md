@@ -1,5 +1,9 @@
 # Lesson Assessment Architecture
 
+## Evaluator outage and recovery
+
+Judging transport is shared across teachers for timeouts, aborts, and transient retries. A retry uses the same submitted answer; a stale response cannot overwrite a newer question. A technical outage is not evidence of an incorrect answer. Sonoma preserves formal-test answers as ungraded and does not record an unavailable baseline/retention judgment as failed mastery. When a saved practice answer is still open, reuse it rather than requiring new input. Webb retains the submitted writing; if a judgment succeeded and only the follow-up reply failed, retry the reply without grading again. Slate retries the saved answer idempotently. Subject-specific scoring, voice/recording, and lesson/play timers remain separate.
+
 ## How It Works
 
 ### Core Design: Arrays as Source of Truth

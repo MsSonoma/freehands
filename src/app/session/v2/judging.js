@@ -1,9 +1,10 @@
+import { JUDGMENT_POLICIES, postSavedJudgment } from '../../lib/assessmentJudgmentTransport.mjs';
 /**
  * V2 judging helpers.
  *
  * Goal: match V1 behavior.
  * - MC/TF: local judging via isAnswerCorrectLocal with V1-style acceptable list (letters, option text, TF synonyms).
- * - SA/FIB: POST to /api/judge-short-answer, fallback to local judge on any error.
+ * - SA/FIB: POST to /api/judge-short-answer, retain ungraded answers if the semantic evaluator is unavailable.
  */
 
 import { isAnswerCorrectLocal } from '../utils/answerEvaluation.js';
@@ -127,42 +128,23 @@ export async function judgeTestAnswer(learnerAnswerRaw, acceptableList, problem)
     };
   }
 
-  const MAX_ATTEMPTS = 3;
-  const ATTEMPT_TIMEOUT_MS = 5000;
-  const RETRY_DELAY_MS = 2000;
   const questionText = String(problem?.question || problem?.prompt || problem?.Q || problem?.q || '').trim();
   const expectedAnswer = String(problem?.answer ?? problem?.expected ?? '').trim();
   const keywords = Array.isArray(problem?.keywords) ? problem.keywords : [];
   const minKeywords = Number.isInteger(problem?.minKeywords) ? problem.minKeywords : (keywords.length > 0 ? 1 : 0);
 
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), ATTEMPT_TIMEOUT_MS);
-    try {
-      const res = await fetch('/api/judge-short-answer', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question: questionText, learnerAnswer, expectedAnswer,
-          expectedAny: acceptable, keywords, minKeywords,
-          requiresReasoning: problem?.requiresReasoning === true,
-        }),
-        signal: controller.signal,
-      });
-      if (!res.ok) throw new Error(`judge-short-answer ${res.status}`);
-      const data = await res.json();
-      const status = String(data?.status || '').toLowerCase();
-      const reason = String(data?.reason || '').trim();
-      if (['correct', 'partial', 'incorrect'].includes(status) && reason) {
-        return { status, correct: status === 'correct', reason, evaluationMode: 'semantic' };
-      }
-      throw new Error('judge-short-answer: incomplete semantic result');
-    } catch (error) {
-      if (attempt < MAX_ATTEMPTS) await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
-    } finally {
-      clearTimeout(timeoutId);
-    }
-  }
+  try {
+    const data = await postSavedJudgment({
+      url: '/api/judge-short-answer', ...JUDGMENT_POLICIES.shortAnswer,
+      body: { question: questionText, learnerAnswer, expectedAnswer,
+        expectedAny: acceptable, keywords, minKeywords,
+        requiresReasoning: problem?.requiresReasoning === true },
+      isValid: value => ['correct', 'partial', 'incorrect'].includes(String(value?.status || '').toLowerCase())
+        && typeof value?.reason === 'string' && Boolean(value.reason.trim()),
+    });
+    const status = data.status.toLowerCase();
+    return { status, correct: status === 'correct', reason: data.reason.trim(), evaluationMode: 'semantic' };
+  } catch {}
 
   return {
     status: 'ungraded', correct: null,

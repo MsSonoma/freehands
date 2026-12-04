@@ -22,7 +22,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import jsPDF from 'jspdf';
 import { getSupabaseClient } from '@/app/lib/supabaseClient';
 import { getProtectedBrowserSessionId } from '@/app/lib/syllabus/executionClient';
-import { getLearner, updateLearner } from '@/app/facilitator/learners/clientApi';
+import { getLearner } from '@/app/facilitator/learners/clientApi';
 import { subscribeLearnerSettingsPatches } from '@/app/lib/learnerSettingsBus';
 import { applyGoldenKeyToLesson, finalizeGoldenKeyForSession } from '@/app/lib/goldenKeyClient';
 import { loadPhaseTimersForLearner } from '../utils/phaseTimerDefaults';
@@ -47,13 +47,14 @@ import { OpeningActionsController } from './OpeningActionsController';
 import PlayTimeExpiredOverlay from './PlayTimeExpiredOverlay';
 import FullscreenPlayTimerOverlay from './FullscreenPlayTimerOverlay';
 import TimerControlOverlay from '../components/TimerControlOverlay';
-import LearnerEditOverlay from '@/app/facilitator/learners/components/LearnerEditOverlay';
+import SessionLearnerSettingsOverlay from '@/app/facilitator/learners/components/SessionLearnerSettingsOverlay';
 import GamesOverlay from '../components/games/GamesOverlay';
 import EventBus from './EventBus';
 import { loadLesson, fetchTTS } from './services';
 import { ttsCache } from '../utils/ttsCache';
 import { formatMcOptions, isMultipleChoice, isTrueFalse, formatQuestionForSpeech, ensureQuestionMark } from '../utils/questionFormatting';
 import { buildAcceptableList, judgeAnswer } from './judging';
+import { SAVED_ANSWER_RETRY_MESSAGE } from '@/app/lib/assessmentJudgmentTransport.mjs';
 import { deriveCorrectAnswerText } from '../utils/questionFormatting';
 import { getSnapshotStorageKey } from '../utils/snapshotPersistenceUtils';
 import { ensurePinAllowed, requestFacilitatorPinException } from '@/app/lib/pinGate';
@@ -792,6 +793,9 @@ function SessionPageV2Inner() {
   
   const [teachingStage, setTeachingStage] = useState('idle');
   const [teachingLoading, setTeachingLoading] = useState(false);
+  const [gradingRetry, setGradingRetry] = useState(null);
+  const pendingGradeRef = useRef(null);
+  const [exerciseGradePending, setExerciseGradePending] = useState(false);
   const [comprehensionSubmitting, setComprehensionSubmitting] = useState(false);
   const [worksheetSubmitting, setWorksheetSubmitting] = useState(false);
   const [testSubmitting, setTestSubmitting] = useState(false);
@@ -6361,6 +6365,7 @@ function SessionPageV2Inner() {
     phase.on('learnerTurnEnded', (data) => finishSonomaResponseTurn(data));
 
     phase.on('answerSubmitted', (data) => {
+      if (pendingGradeRef.current?.controller === phase && pendingGradeRef.current.phase === 'comprehension') pendingGradeRef.current.recorded = true;
       setComprehensionScore(data.score);
       setComprehensionTotalQuestions(data.totalQuestions);
       setComprehensionAnswer('');
@@ -6641,6 +6646,8 @@ function SessionPageV2Inner() {
     });
     
     // Conversational exercise messages -> transcript
+    setExerciseGradePending(false);
+    phase.on('exerciseGradePending', setExerciseGradePending);
     phase.on('exerciseConvMessage', (data) => {
       sonomaResponseClock.reset();
       appendTranscriptLine({ text: data.text, role: data.role === 'user' ? 'user' : 'assistant' }, { immediate: true });
@@ -6878,6 +6885,7 @@ function SessionPageV2Inner() {
     phase.on('learnerTurnEnded', (data) => finishSonomaResponseTurn(data));
     
     phase.on('answerSubmitted', (data) => {
+      if (pendingGradeRef.current?.controller === phase && pendingGradeRef.current.phase === 'worksheet') pendingGradeRef.current.recorded = true;
       const result = data.isCorrect ? 'âœ… Correct!' : `âŒ Incorrect - Answer: ${data.correctAnswer}`;
       addEvent(`${result} (Score: ${data.score}/${data.totalQuestions})`);
       setWorksheetScore(data.score);
@@ -7176,6 +7184,7 @@ function SessionPageV2Inner() {
     phase.on('learnerTurnEnded', (data) => finishSonomaResponseTurn(data));
     
     phase.on('answerSubmitted', (data) => {
+      if (pendingGradeRef.current?.controller === phase && pendingGradeRef.current.phase === 'test') pendingGradeRef.current.recorded = true;
       const label = data.judgmentStatus === 'partial' ? 'Partially correct'
         : data.judgmentStatus === 'ungraded' ? 'Grading pending'
         : data.isCorrect ? 'Correct!' : 'Incorrect';
@@ -7618,15 +7627,21 @@ function SessionPageV2Inner() {
     const eligibility = retentionEligibilityRef.current || null;
     if (!item || !eligibility?.anchor) return;
     const response = String(retentionAnswer || '').trim() || "I don't know";
+    setRetentionAnswer(response);
     setRetentionSubmitting(true);
     try {
       const acceptable = buildAcceptableList(item);
-      let isCorrect = false;
+      let isCorrect;
       try {
         isCorrect = await judgeAnswer(response, acceptable, item);
       } catch {
-        isCorrect = false;
+        // An evaluator error is not an incorrect answer or a mastery event.
+        if (retentionPlanRef.current?.selectedItems?.[retentionIndexRef.current] === item) {
+          setRetentionMessage(SAVED_ANSWER_RETRY_MESSAGE);
+        }
+        return;
       }
+      if (retentionPlanRef.current?.selectedItems?.[retentionIndexRef.current] !== item) return;
       const correctAnswer = deriveCorrectAnswerText(item, acceptable) || null;
       const context = getRetentionEvidenceContext(item, retentionIndexRef.current);
       const qualification = qualifyRetentionOpportunity({
@@ -7826,15 +7841,21 @@ function SessionPageV2Inner() {
     const item = baselinePlanRef.current?.selectedItems?.[baselineIndexRef.current];
     if (!item) return;
     const response = String(baselineAnswer || '').trim() || "I don't know";
+    setBaselineAnswer(response);
     setBaselineSubmitting(true);
     try {
       const acceptable = buildAcceptableList(item);
-      let isCorrect = false;
+      let isCorrect;
       try {
         isCorrect = await judgeAnswer(response, acceptable, item);
       } catch {
-        isCorrect = false;
+        // An evaluator error is not an incorrect answer or a mastery event.
+        if (baselinePlanRef.current?.selectedItems?.[baselineIndexRef.current] === item) {
+          setBaselineMessage(SAVED_ANSWER_RETRY_MESSAGE);
+        }
+        return;
       }
+      if (baselinePlanRef.current?.selectedItems?.[baselineIndexRef.current] !== item) return;
       const correctAnswer = deriveCorrectAnswerText(item, acceptable) || null;
       const context = getBaselineEvidenceContext(item, baselineIndexRef.current);
       void masteryEvidenceClientRef.current?.recordLearnerResponse({
@@ -8776,24 +8797,42 @@ function SessionPageV2Inner() {
   };
   
   // Comprehension handlers
-  const submitComprehensionAnswer = async () => {
-    if (!comprehensionPhaseRef.current) return;
-    const answerText = comprehensionAnswer;
-    if (answerText && answerText.trim()) {
-      appendTranscriptLine({ text: answerText, role: 'user' });
-    }
+  const submitComprehensionAnswer = async (value) => {
+    const controller = comprehensionPhaseRef.current;
+    const question = currentComprehensionQuestion;
+    const answer = typeof value === 'string' ? value : comprehensionAnswer;
+    if (!controller || !question || !String(answer || '').trim() || comprehensionSubmitting) return;
+    const alreadyCaptured = pendingGradeRef.current?.controller === controller
+      && pendingGradeRef.current?.question === question && pendingGradeRef.current?.answer === answer;
+    if (alreadyCaptured && pendingGradeRef.current.inFlight) return;
+    const draft = { controller, question, answer, phase: 'comprehension', inFlight: true };
+    pendingGradeRef.current = draft;
+    if (!alreadyCaptured) appendTranscriptLine({ text: answer, role: 'user' });
+    setComprehensionAnswer(answer);
+    setGradingRetry(null);
     setComprehensionSubmitting(true);
-    // Watchdog: if the phase hangs (TTS/API stall), unblock the UI after 35 s.
     let watchdogId;
     const watchdog = new Promise((_, reject) => {
       watchdogId = setTimeout(() => reject(new Error('submit-watchdog')), 35000);
     });
     try {
-      await Promise.race([comprehensionPhaseRef.current.submitAnswer(answerText), watchdog]);
-      setComprehensionAnswer('');
-    } catch (err) {
-      console.warn('[SessionPageV2] Comprehension submit error – recovering phase state:', err?.message);
-      try { comprehensionPhaseRef.current.recover?.(); } catch {}
+      await Promise.race([controller.submitAnswer(answer), watchdog]);
+      if (pendingGradeRef.current === draft) {
+        pendingGradeRef.current = null;
+        setComprehensionAnswer('');
+      }
+    } catch (error) {
+      console.warn('[SessionPageV2] Comprehension submit did not finish:', error?.message);
+      if (pendingGradeRef.current === draft && comprehensionPhaseRef.current === controller) {
+        if (draft.recorded) {
+          // A later speech/watchdog failure is not a failed grade.
+          pendingGradeRef.current = null;
+        } else {
+          draft.inFlight = false;
+          setGradingRetry(draft);
+          try { controller.recover?.(); } catch {}
+        }
+      }
     } finally {
       clearTimeout(watchdogId);
       setComprehensionSubmitting(false);
@@ -8812,20 +8851,42 @@ function SessionPageV2Inner() {
   };
   
   // Worksheet handlers
-  const submitWorksheetAnswer = async () => {
-    if (!worksheetPhaseRef.current || !worksheetAnswer.trim()) return;
-    appendTranscriptLine({ text: worksheetAnswer, role: 'user' });
+  const submitWorksheetAnswer = async (value) => {
+    const controller = worksheetPhaseRef.current;
+    const question = currentWorksheetQuestion;
+    const answer = typeof value === 'string' ? value : worksheetAnswer;
+    if (!controller || !question || !String(answer || '').trim() || worksheetSubmitting) return;
+    const alreadyCaptured = pendingGradeRef.current?.controller === controller
+      && pendingGradeRef.current?.question === question && pendingGradeRef.current?.answer === answer;
+    if (alreadyCaptured && pendingGradeRef.current.inFlight) return;
+    const draft = { controller, question, answer, phase: 'worksheet', inFlight: true };
+    pendingGradeRef.current = draft;
+    if (!alreadyCaptured) appendTranscriptLine({ text: answer, role: 'user' });
+    setWorksheetAnswer(answer);
+    setGradingRetry(null);
     setWorksheetSubmitting(true);
     let watchdogId;
     const watchdog = new Promise((_, reject) => {
       watchdogId = setTimeout(() => reject(new Error('submit-watchdog')), 35000);
     });
     try {
-      await Promise.race([worksheetPhaseRef.current.submitAnswer(worksheetAnswer), watchdog]);
-      setWorksheetAnswer('');
-    } catch (err) {
-      console.warn('[SessionPageV2] Worksheet submit error – recovering phase state:', err?.message);
-      try { worksheetPhaseRef.current.recover?.(); } catch {}
+      await Promise.race([controller.submitAnswer(answer), watchdog]);
+      if (pendingGradeRef.current === draft) {
+        pendingGradeRef.current = null;
+        setWorksheetAnswer('');
+      }
+    } catch (error) {
+      console.warn('[SessionPageV2] Worksheet submit did not finish:', error?.message);
+      if (pendingGradeRef.current === draft && worksheetPhaseRef.current === controller) {
+        if (draft.recorded) {
+          // A later speech/watchdog failure is not a failed grade.
+          pendingGradeRef.current = null;
+        } else {
+          draft.inFlight = false;
+          setGradingRetry(draft);
+          try { controller.recover?.(); } catch {}
+        }
+      }
     } finally {
       clearTimeout(watchdogId);
       setWorksheetSubmitting(false);
@@ -8838,33 +8899,42 @@ function SessionPageV2Inner() {
   };
   
   // Test handlers
-  const submitTestAnswer = async () => {
-    if (!testPhaseRef.current) return;
-    
+  const submitTestAnswer = async (value) => {
+    const controller = testPhaseRef.current;
     const question = currentTestQuestion;
-    if (!question) return;
-    
+    const answer = typeof value === 'string' ? value : testAnswer;
+    if (!controller || !question || !String(answer || '').trim() || testSubmitting) return;
+    const alreadyCaptured = pendingGradeRef.current?.controller === controller
+      && pendingGradeRef.current?.question === question && pendingGradeRef.current?.answer === answer;
+    if (alreadyCaptured && pendingGradeRef.current.inFlight) return;
+    const draft = { controller, question, answer, phase: 'test', inFlight: true };
+    pendingGradeRef.current = draft;
+    if (!alreadyCaptured) appendTranscriptLine({ text: answer, role: 'user' });
+    setTestAnswer(answer);
+    setGradingRetry(null);
     setTestSubmitting(true);
     let watchdogId;
     const watchdog = new Promise((_, reject) => {
       watchdogId = setTimeout(() => reject(new Error('submit-watchdog')), 35000);
     });
     try {
-      if (question.type === 'fill' || question.type === 'fib' || question.sourceType === 'fib') {
-        if (!testAnswer.trim()) { clearTimeout(watchdogId); setTestSubmitting(false); return; }
-        appendTranscriptLine({ text: testAnswer, role: 'user' });
-        await Promise.race([testPhaseRef.current.submitAnswer(testAnswer), watchdog]);
-        setTestAnswer('');
-      } else {
-        // MC/TF
-        if (!testAnswer) { clearTimeout(watchdogId); setTestSubmitting(false); return; }
-        appendTranscriptLine({ text: testAnswer, role: 'user' });
-        await Promise.race([testPhaseRef.current.submitAnswer(testAnswer), watchdog]);
+      await Promise.race([controller.submitAnswer(answer), watchdog]);
+      if (pendingGradeRef.current === draft) {
+        pendingGradeRef.current = null;
         setTestAnswer('');
       }
-    } catch (err) {
-      console.warn('[SessionPageV2] Test submit error – recovering phase state:', err?.message);
-      try { testPhaseRef.current.recover?.(); } catch {}
+    } catch (error) {
+      console.warn('[SessionPageV2] Test submit did not finish:', error?.message);
+      if (pendingGradeRef.current === draft && testPhaseRef.current === controller) {
+        if (draft.recorded) {
+          // A later speech/watchdog failure is not a failed grade.
+          pendingGradeRef.current = null;
+        } else {
+          draft.inFlight = false;
+          setGradingRetry(draft);
+          try { controller.recover?.(); } catch {}
+        }
+      }
     } finally {
       clearTimeout(watchdogId);
       setTestSubmitting(false);
@@ -10682,6 +10752,11 @@ function SessionPageV2Inner() {
               padding: '4px 12px',
               marginBottom: 4,
             }}>
+              {exerciseGradePending && exerciseState === 'chatting' && (
+                <div role="alert">
+                  {SAVED_ANSWER_RETRY_MESSAGE} <button type="button" onClick={() => exercisePhaseRef.current?.retrySavedAnswer()}>Retry saved answer</button>
+                </div>
+              )}
               {exerciseState === 'chatting' && (() => {
                 const q = currentExerciseQuestion;
                 const mc = isMultipleChoice(q);
@@ -10977,10 +11052,10 @@ function SessionPageV2Inner() {
               else if (qaPhase === 'test') setTestAnswer(v);
             };
 
-            const onSubmit = () => {
-              if (qaPhase === 'comprehension') submitComprehensionAnswer();
-              else if (qaPhase === 'worksheet') submitWorksheetAnswer();
-              else if (qaPhase === 'test') submitTestAnswer();
+            const onSubmit = (value) => {
+              if (qaPhase === 'comprehension') submitComprehensionAnswer(value);
+              else if (qaPhase === 'worksheet') submitWorksheetAnswer(value);
+              else if (qaPhase === 'test') submitTestAnswer(value);
             };
 
             const isSubmitting = (
@@ -11019,6 +11094,9 @@ function SessionPageV2Inner() {
 
             return (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '4px 0' }}>
+                {gradingRetry?.phase === qaPhase && gradingRetry.question === q && !isSubmitting && (
+                  <div role="alert">{SAVED_ANSWER_RETRY_MESSAGE} <button type="button" onClick={() => onSubmit(gradingRetry.answer)}>Retry saved answer</button></div>
+                )}
                 {(isMc || isTf) && (
                   <div style={quickContainerStyle}>
                     {isTf && (
@@ -11029,20 +11107,7 @@ function SessionPageV2Inner() {
                             type="button"
                             style={quickButtonStyle}
                             onClick={() => {
-                              setValue(val);
-                              if (qaPhase === 'comprehension') {
-                                appendTranscriptLine({ text: val, role: 'user' });
-                                comprehensionPhaseRef.current?.submitAnswer(val);
-                                setComprehensionAnswer('');
-                              } else if (qaPhase === 'worksheet') {
-                                appendTranscriptLine({ text: val, role: 'user' });
-                                worksheetPhaseRef.current?.submitAnswer(val);
-                                setWorksheetAnswer('');
-                              } else if (qaPhase === 'test') {
-                                appendTranscriptLine({ text: val, role: 'user' });
-                                testPhaseRef.current?.submitAnswer(val);
-                                setTestAnswer('');
-                              }
+                              onSubmit(val);
                             }}
                           >
                             {val}
@@ -11063,20 +11128,7 @@ function SessionPageV2Inner() {
                               type="button"
                               style={{ ...quickButtonStyle, maxWidth: '100%', whiteSpace: 'normal', overflowWrap: 'anywhere', textAlign: 'left' }}
                               onClick={() => {
-                                setValue(val);
-                                if (qaPhase === 'comprehension') {
-                                  appendTranscriptLine({ text: val, role: 'user' });
-                                  comprehensionPhaseRef.current?.submitAnswer(val);
-                                  setComprehensionAnswer('');
-                                } else if (qaPhase === 'worksheet') {
-                                  appendTranscriptLine({ text: val, role: 'user' });
-                                  worksheetPhaseRef.current?.submitAnswer(val);
-                                  setWorksheetAnswer('');
-                                } else if (qaPhase === 'test') {
-                                  appendTranscriptLine({ text: val, role: 'user' });
-                                  testPhaseRef.current?.submitAnswer(val);
-                                  setTestAnswer('');
-                                }
+                                onSubmit(val);
                               }}
                             >
                               {letter + '. ' + (options[idx]?.value || '')}
@@ -11282,27 +11334,9 @@ function SessionPageV2Inner() {
 
       {/* Learner Settings Edit Overlay - opened from Timer Controls */}
       {showTimerSettingsEdit && learnerProfile && (
-        <LearnerEditOverlay
-          isOpen={showTimerSettingsEdit}
-          learner={{ ...learnerProfile, initialTab: 'timers' }}
-          zIndex={2147483647}
-          visibleTabs={['timers', 'targets']}
+        <SessionLearnerSettingsOverlay
+          learnerId={learnerProfile.id}
           onClose={() => setShowTimerSettingsEdit(false)}
-          onSave={async (updates) => {
-            await updateLearner(learnerProfile.id, updates);
-            const merged = { ...learnerProfile, ...updates };
-            learnerProfileRef.current = merged;
-            setLearnerProfile(merged);
-            const newTimers = loadPhaseTimersForLearner(merged);
-            setPhaseTimers(newTimers);
-            setShowTimerSettingsEdit(false);
-          }}
-          onPatch={async (patch) => {
-            await updateLearner(learnerProfile.id, patch);
-            const merged = { ...learnerProfile, ...patch };
-            learnerProfileRef.current = merged;
-            setLearnerProfile(merged);
-          }}
         />
       )}
 

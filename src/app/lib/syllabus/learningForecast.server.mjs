@@ -2,7 +2,7 @@ import { resolveCalendarContext } from '../calendarDate.mjs'
 import { loadRecentMasteryReports } from './masteryReports.server.mjs'
 import { composeSyllabusLessonTimeline } from './lessonTimeline.mjs'
 import { loadSyllabusTimelineInputs } from './lessonTimelineInputs.server.mjs'
-import { buildInstructionalForecastPlan, buildLearningForecastSnapshot, instructionalWeekIsFilled, instructionalWeekHasAnyPlan, instructionalWeekHasCompleteEvidence, repeatedUnfinishedLessons, filterRepeatedCarryProposals, filterDeferredCurriculumProposals, filterEvidenceResponsiveProposals, filterRedundantCurriculumGroupProposals, instructionalSlotsForWeek } from './learningForecast.mjs'
+import { buildInstructionalForecastPlan, buildLearningForecastSnapshot, instructionalWeekIsFilled, instructionalWeekHasAnyPlan, instructionalWeekHasCompleteEvidence, repeatedUnfinishedLessons, filterRepeatedCarryProposals, filterDeferredCurriculumProposals, filterEvidenceResponsiveProposals, filterSubjectEvidenceDrafts, filterRedundantCurriculumGroupProposals, instructionalSlotsForWeek } from './learningForecast.mjs'
 import { instructionalForecastMode } from './forecastWindow.mjs'
 import { addSyllabusDays, startOfSyllabusWeek } from './timeline.mjs'
 import { SyllabusError, validateSnapshot } from './schema.mjs'
@@ -104,6 +104,12 @@ export async function createLearningForecastProposal({
   const repeated = repeatedUnfinishedLessons({ timelineItems: timelineItemsForPlanning, forecastItems: forecastItemsForPlanning, today: calendar.today })
   let existingProposalItems = filterRepeatedCarryProposals(rawProposalItems, repeated)
   const authorizedReports = reports || await loadReports({ repository, facilitatorId, learnerId, resolveLesson })
+  const refreshEvidenceDrafts = (items, weekStart) => preserveMaterializedItems(
+    repository, syllabus.id, items, filterSubjectEvidenceDrafts(items, {
+      reports: authorizedReports, today: calendar.today, weekStart, proposalCreatedAt: existing?.created_at,
+    }),
+  )
+  existingProposalItems = await refreshEvidenceDrafts(existingProposalItems, requestedWeek)
   // Inspect the already-filled week before deciding that there is no work to do.
   // A renamed draft for the stalled group is not a valid rotation.
   if (existingProposalItems.length) {
@@ -162,6 +168,7 @@ export async function createLearningForecastProposal({
     existingProposalItems = await filterResponsiveItems(
       repository, syllabus.id, existingProposalItems, timelineItems, existing?.created_at, requestedWeek,
     )
+    existingProposalItems = await refreshEvidenceDrafts(existingProposalItems, requestedWeek)
     existingProposalItems = await preserveMaterializedItems(
       repository, syllabus.id, existingProposalItems, filterRedundantCurriculumGroupProposals(existingProposalItems),
     )

@@ -310,7 +310,9 @@ export class ComprehensionPhase {
       reason: 'response',
     });
     const acceptable = buildAcceptableList(question);
+    const submissionToken = this.#learnerTurnToken;
     const isCorrect = await judgeAnswer(answer, acceptable, question);
+    if (submissionToken !== this.#learnerTurnToken || question !== this.#questions[this.#currentQuestionIndex]) return;
 
     // Track wrong attempts before emitting so attempt count is accurate.
     const priorWrongAttempts = this.#wrongAttempts.get(question.id) || 0;

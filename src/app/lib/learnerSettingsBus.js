@@ -1,15 +1,14 @@
 "use client";
 
+import { createLearnerProfileSavedEvent, learnerProfileSavedEventForAudience, LEARNER_HOME_SETTINGS_AUDIENCE } from './learnerSettingsApplication.mjs';
+
 const CHANNEL_NAME = 'ms-learner-settings';
 const EVENT_NAME = 'ms:learner-settings-patch';
 
 export function broadcastLearnerSettingsPatch(learnerId, patch) {
   if (typeof window === 'undefined') return;
-  const message = {
-    type: 'learner-settings-patch',
-    learnerId: String(learnerId ?? ''),
-    patch: patch && typeof patch === 'object' ? patch : {}
-  };
+  const message = createLearnerProfileSavedEvent(learnerId, patch);
+  if (!message) return;
 
   try {
     const bc = new BroadcastChannel(CHANNEL_NAME);
@@ -22,21 +21,16 @@ export function broadcastLearnerSettingsPatch(learnerId, patch) {
   } catch {}
 }
 
-export function subscribeLearnerSettingsPatches(handler) {
+export function subscribeLearnerSettingsPatches(handler, { audience = 'active-lesson' } = {}) {
   if (typeof window === 'undefined') return () => {};
-  if (typeof handler !== 'function') return () => {};
+  if (typeof handler !== 'function' || audience !== LEARNER_HOME_SETTINGS_AUDIENCE) return () => {};
 
-  const onMessage = (evt) => {
-    const data = evt?.data;
-    if (!data || data.type !== 'learner-settings-patch') return;
-    handler(data);
+  const deliver = (value) => {
+    const message = learnerProfileSavedEventForAudience(value, audience);
+    if (message) handler(message);
   };
-
-  const onEvent = (evt) => {
-    const data = evt?.detail;
-    if (!data || data.type !== 'learner-settings-patch') return;
-    handler(data);
-  };
+  const onMessage = (evt) => deliver(evt?.data);
+  const onEvent = (evt) => deliver(evt?.detail);
 
   let bc = null;
   try {

@@ -314,7 +314,9 @@ export class TestPhase {
     
     try {
       const acceptable = buildAcceptableList(question);
+      const submissionToken = this.#questionPlaybackToken;
       const judgment = await judgeTestAnswer(answer, acceptable, question);
+      if (submissionToken !== this.#questionPlaybackToken || question !== this.#questions[this.#currentQuestionIndex]) return;
       const correctText = deriveCorrectAnswerText(question, acceptable) || String(question.answer ?? '');
       const result = {
         questionId: question.id, type: question.type,

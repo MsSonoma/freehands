@@ -68,9 +68,12 @@
       "recovery_required receipts",
       "syllabus_slate_assignments",
       "separate Slate assignment events",
-      "on-demand Slate practice"
+      "on-demand Slate practice",
+      "owner-scoped Realtime invalidation",
+      "two Syllabus live updates",
+      "forecast evidence reconsideration"
     ],
-    "last_updated": "2026-09-05T00:43:10Z",
+    "last_updated": "2026-12-04T01:09:21Z",
     "status": "active-development"
   },
   "learner-home": {
@@ -599,7 +602,6 @@
       "ms:learner-settings-patch",
       "per-learner settings",
       "no localStorage persistence",
-      "immediate cross-tab updates",
       "golden_keys_enabled",
       "play_*_enabled",
       "loading flash",
@@ -611,9 +613,12 @@
       "weekly_review_day",
       "Review Settings",
       "Follow-Up settings API",
-      "per-learner card action"
+      "per-learner card action",
+      "next-lesson settings",
+      "current timer controls",
+      "learner-home event audience"
     ],
-    "last_updated": "2026-08-29T18:17:47Z",
+    "last_updated": "2026-12-04T01:09:21Z",
     "status": "canonical"
   },
   "lesson-assessment-architecture": {
@@ -631,9 +636,12 @@
       "dailyFollowup",
       "weeklyReview",
       "held-out review pools",
-      "Slate mastery-only boundary"
+      "Slate mastery-only boundary",
+      "shared grader timeouts",
+      "saved-answer retry",
+      "ungraded evaluator outage"
     ],
-    "last_updated": "2026-08-29T18:17:47Z",
+    "last_updated": "2026-12-04T01:09:21Z",
     "status": "canonical"
   },
   "session-takeover": {

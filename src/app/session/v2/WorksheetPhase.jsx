@@ -302,7 +302,9 @@ export class WorksheetPhase {
     this.#learnerTurnToken++;
     this.#emit('learnerTurnEnded', { phase: 'worksheet', questionIndex: this.#currentQuestionIndex, itemId: question?.id || null, turnKind: 'question', reason: 'response' });
     const acceptable = buildAcceptableList(question);
+    const submissionToken = this.#learnerTurnToken;
     const isCorrect = await judgeAnswer(answer, acceptable, question);
+    if (submissionToken !== this.#learnerTurnToken || question !== this.#questions[this.#currentQuestionIndex]) return;
 
     // Track wrong attempts so hint/reveal logic matches V1/V2 comprehension.
     const priorWrongAttempts = this.#wrongAttempts.get(question.id) || 0;

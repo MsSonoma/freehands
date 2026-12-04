@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
 
-import { buildInstructionalForecastPlan, buildLearningForecastSnapshot, filterEvidenceResponsiveProposals, filterRedundantCurriculumGroupProposals, instructionalEvidenceContext, instructionalSlotsForWeek, instructionalWeekHasAnyPlan, instructionalWeekHasCompleteEvidence, instructionalWeekIsFilled } from '../learningForecast.mjs'
+import { buildInstructionalForecastPlan, buildLearningForecastSnapshot, filterEvidenceResponsiveProposals, filterSubjectEvidenceDrafts, filterRedundantCurriculumGroupProposals, instructionalEvidenceContext, instructionalSlotsForWeek, instructionalWeekHasAnyPlan, instructionalWeekHasCompleteEvidence, instructionalWeekIsFilled } from '../learningForecast.mjs'
 import { forecastCarryLessonKey, lessonGenerationPresentation } from '../lessonGenerationState.mjs'
-import { aggregateFacilitatorEvidenceSession } from '../../masteryEvidence/reporting.js'
+import { aggregateFacilitatorEvidenceSession, FACILITATOR_EVIDENCE_REPORT_VERSION } from '../../masteryEvidence/reporting.js'
 import { createLearningForecastProposal } from '../learningForecast.server.mjs'
 import { materializeForecastOccurrence, reconstructForecastCarryForward } from '../materialization.server.mjs'
 import { composeSyllabusLessonTimeline } from '../lessonTimeline.mjs'
@@ -47,7 +47,7 @@ function item(overrides = {}) {
 
 function evidence(headline = 'Ready to progress') {
   return [{
-    report_version: 'facilitator-evidence-v1',
+    report_version: FACILITATOR_EVIDENCE_REPORT_VERSION,
     lesson: { key: 'math/fractions.json', title: 'Fractions', subject: 'math' },
     completeness: { state: 'complete' }, baseline: { state: 'established' },
     independent_evidence: { state: 'independent_success' }, retention: { state: 'not_measured' },
@@ -1532,4 +1532,37 @@ test('a full current-week proposal is cleaned and future items remain provisiona
   assert.equal(future.metadata.learning_forecast.reforecast_after_prior_week_evidence, true)
   assert.ok(result.forecast_items.some((row) => row.lineage_id === LINEAGE_A))
   assert.ok(result.forecast_items.some((row) => row.lineage_id === LINEAGE_B))
+})
+
+test('fresh bounded evidence reopens only its unbound subject draft and not other weeks or educator choices', () => {
+  const revision = activeRevision()
+  const known = evidence()
+  const plan = buildInstructionalForecastPlan({ activeRevision: revision, reports: known, today: '2026-08-31' })
+  const draft = {
+    ...item({ planned_date: '2026-08-31', subject: 'Mathematics', origin: 'learning_forecast' }),
+    metadata: { learning_forecast: { subject_evidence_key: plan.subject_evidence_keys.math } },
+  }
+  const science = { ...draft, subject: 'science' }
+  const gone = { ...draft, planned_date: '2026-08-30' }
+  const future = { ...draft, planned_date: '2026-09-07' }
+  const bound = { ...draft, lesson_key: 'math/finished.json' }
+  const edited = { ...draft, metadata: { ...draft.metadata, learning_forecast_replacement: true } }
+  const carry = { ...draft, metadata: { learning_forecast: { ...draft.metadata.learning_forecast, carry_existing_lesson_key: 'math/started.json' } } }
+  const moments = { weekStart: '2026-08-31', today: '2026-08-31' }
+  const newer = known.map(report => ({
+    ...report,
+    independent_evidence: { ...report.independent_evidence, state: 'needs_recovery' },
+  }))
+  assert.deepEqual(filterSubjectEvidenceDrafts([draft], { reports: known, ...moments }), [draft])
+  assert.deepEqual(filterSubjectEvidenceDrafts([draft, science, gone, future, bound, edited, carry], { reports: newer, ...moments }),
+    [science, gone, future, bound, edited, carry])
+  assert.deepEqual(filterSubjectEvidenceDrafts([draft], { reports: [], ...moments }), [draft])
+})
+
+test('a deliberately concluded attempt settles the forecast gate without inventing mastery', () => {
+  const revision = { ...activeRevision(), weekly_pattern: { monday: [{ subject: 'math' }] } }
+  const attempted = { placement_kind: 'actual', actual_kind: 'concluded', planned_date: '2026-08-31', subject: 'math' }
+  assert.equal(instructionalWeekHasCompleteEvidence({ activeRevision: revision, timelineItems: [attempted], weekStart: '2026-08-31' }), true)
+  const plan = buildInstructionalForecastPlan({ activeRevision: revision, timelineItems: [attempted], reports: [], today: '2026-08-31' })
+  assert.deepEqual(plan.evidence_context, [])
 })

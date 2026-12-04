@@ -18,6 +18,9 @@ import SyllabusScheduleDialog from '@/app/components/syllabus/SyllabusScheduleDi
 import SyllabusDayActionDialog from '@/app/components/syllabus/SyllabusDayActionDialog'
 import GeneratePortfolioModal from '@/app/components/syllabus/GeneratePortfolioModal'
 import { getSupabaseClient } from '@/app/lib/supabaseClient'
+import { useSyllabusLiveUpdates } from '@/app/hooks/useSyllabusLiveUpdates'
+import { loadLearnerSyllabus } from '@/app/learn/syllabusRead.mjs'
+import { syllabusForecastInputIdentity } from '@/app/lib/syllabus/liveUpdates.mjs'
 import { requestFacilitatorPinException } from '@/app/lib/pinGate'
 import { acquirePageScrollLock } from '@/app/lib/scrollLock.mjs'
 import { listLearners } from '@/app/facilitator/learners/clientApi'
@@ -322,6 +325,54 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
   }
 
   useEffect(() => { if (learnerId && token) loadCurrent(learnerId) }, [learnerId, token]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Refresh only the authoritative document, without resetting local editor,
+  // overlay, week selection, or forecast state during a Realtime notification.
+  const liveReadPaused = Boolean(loading || contentLoading || working ||
+    materializingLineage || replacingLineage || scheduleBusy || forecastBusy ||
+    teacherAssignmentBusy || slateAssignmentBusy || historicalActivityBusy ||
+    reviewStarting || scheduleDialog || slateScheduler || dayActionDate || editingSection || draft)
+  const liveReadPausedRef = useRef(liveReadPaused)
+  liveReadPausedRef.current = liveReadPaused
+
+  useSyllabusLiveUpdates({
+    learnerId,
+    enabled: Boolean(isAuthenticated && learnerId && token),
+    paused: liveReadPaused,
+    refresh: async (signal) => {
+      const id = learnerId
+      const sequence = loadSequence.current
+      const current = () => !signal.aborted && sequence === loadSequence.current && pageIdentity.current.startsWith(`${id}:`)
+      let json
+      try {
+        json = await loadLearnerSyllabus({
+          learnerId: id,
+          getSession: async () => ({ data: { session: { access_token: token } } }),
+          signal,
+        })
+      } catch (cause) {
+        if (current() && [401, 403, 404].includes(cause?.status)) {
+          setSyllabus(null)
+          setLearningProposal(null)
+          setSyllabusHydrated(false)
+          setError(cause.message)
+        }
+        return
+      }
+      if (!current()) return
+      if (liveReadPausedRef.current) return false
+      if (JSON.stringify(syllabus) === JSON.stringify(json)) return
+      const forecastInputsChanged = syllabusForecastInputIdentity(syllabus) !== syllabusForecastInputIdentity(json)
+      setSyllabus(json)
+      setLearningProposal(json.proposed_learning_forecast ? {
+        proposal_revision: json.proposed_learning_forecast.revision,
+        forecast_items: json.proposed_learning_forecast.forecast_items || [],
+      } : null)
+      setSyllabusHydrated(true)
+      setError('')
+      if (forecastInputsChanged) setForecastRefreshSequence(current => current + 1)
+    },
+  })
 
   useEffect(() => {
     if (!syllabusHydrated || materializingLineage || replacingLineage || working) return undefined

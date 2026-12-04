@@ -10,6 +10,7 @@ import {
 } from '@/app/session/utils/phaseTimerDefaults';
 import { InlineExplainer } from '@/components/FacilitatorHelp';
 import WebbTimerSettings from './WebbTimerSettings';
+import { ACTIVE_LESSON_TIMER_COPY, NEXT_LESSON_SETTINGS_COPY, UPCOMING_REVIEW_SETTINGS_COPY } from '@/app/lib/learnerSettingsApplication.mjs';
 import WorkTimerStyleSettings from './WorkTimerStyleSettings';
 
 const GRADES = ['K', ...Array.from({length: 12}, (_, i) => String(i + 1))];
@@ -40,7 +41,7 @@ const normalizeHumorLevel = (value) => {
 	return HUMOR_LEVELS.includes(v) ? v : 'calm';
 };
 
-export default function LearnerEditOverlay({ isOpen, learner, onClose, onSave, onDelete, onPatch, zIndex: zIndexProp = 1000, visibleTabs = null }) {
+export default function LearnerEditOverlay({ isOpen, learner, onClose, onSave, onDelete, onPatch, zIndex: zIndexProp = 1000, visibleTabs = null, openedFromLesson = false }) {
 	const [activeTab, setActiveTab] = useState(learner?.initialTab || 'basic'); // 'basic' | 'targets' | 'ai-features' | 'timers' | 'reviews'
 	
 	// Form state
@@ -524,6 +525,10 @@ export default function LearnerEditOverlay({ isOpen, learner, onClose, onSave, o
 							</h2>
 							<p style={{ margin: '4px 0 0', fontSize: 14, color: '#6b7280' }}>
 								{name || 'Configure learner settings'}
+							</p>
+							<p style={{ margin: '6px 0 0', fontSize: 13, color: '#4b5563', lineHeight: 1.4 }}>
+								{activeTab === 'reviews' ? UPCOMING_REVIEW_SETTINGS_COPY : NEXT_LESSON_SETTINGS_COPY}
+								{openedFromLesson && activeTab !== 'reviews' ? ` ${ACTIVE_LESSON_TIMER_COPY}` : ''}
 							</p>
 						</div>
 						<button
@@ -1360,8 +1365,10 @@ export default function LearnerEditOverlay({ isOpen, learner, onClose, onSave, o
 									</div>
 								))}
 
-							<WorkTimerStyleSettings teacher="webb" value={webbTimerSettings} onChange={setWebbTimerSettings} />
-							<WebbTimerSettings value={webbTimerSettings} onChange={setWebbTimerSettings} />
+							{!openedFromLesson && <>
+								<WorkTimerStyleSettings teacher="webb" value={webbTimerSettings} onChange={setWebbTimerSettings} />
+								<WebbTimerSettings value={webbTimerSettings} onChange={setWebbTimerSettings} />
+							</>}
 
 							{/* Golden Key Bonus */}
 							<div style={{
@@ -1519,7 +1526,7 @@ export default function LearnerEditOverlay({ isOpen, learner, onClose, onSave, o
 								style={buttonStyle}
 								disabled={saving || savingFollowUps}
 							>
-								{activeTab === 'reviews' ? 'Done' : (saving ? 'Saving…' : 'Save Changes')}
+								{activeTab === 'reviews' ? 'Done' : (saving ? 'Saving…' : 'Save for next lesson')}
 							</button>
 						</div>
 					</div>

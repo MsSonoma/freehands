@@ -4,6 +4,7 @@ import path from 'node:path'
 import test from 'node:test'
 
 import { clearLearnerTargetOverrides, normalizeHumorLevel, persistLearnerSelection } from '../learnerSelection.mjs'
+import { beginSyllabusRead, finishSyllabusRead, loadLearnerSyllabus } from '../syllabusRead.mjs'
 
 function memoryStorage(initial = {}) {
   const values = new Map(Object.entries(initial))
@@ -102,7 +103,35 @@ test('Learner Home exposes the existing selection route outside the hidden libra
   assert.ok(switcher >= 0 && switcher < syllabus && syllabus < library)
   assert.match(home.slice(switcher, syllabus), /router\.push\('\/learners\/select'\)/)
   assert.match(home.slice(switcher, syllabus), />\s*Change learner\s*</)
-  assert.equal((home.match(/\{learnerSwitcher\}/g) || []).length, 2)
+  const main = home.indexOf('<main', switcher)
+  assert.ok(main >= 0 && main < syllabus)
+  assert.match(home.slice(main, syllabus), /\{learnerSwitcher\}/)
+})
+
+test('switching learners requests the new Syllabus and ignores a previous learner’s late response', async () => {
+  const storage = memoryStorage({ learner_id: 'learner-a' })
+  let visible = beginSyllabusRead({ learnerId: '', status: 'idle' }, storage.getItem('learner_id'))
+  const pending = new Map()
+  const getSession = async () => ({ data: { session: { access_token: 'test-only' } } })
+  const fetchImpl = (url) => new Promise(resolve => pending.set(url, resolve))
+  const requestedA = loadLearnerSyllabus({ learnerId: 'learner-a', getSession, fetchImpl })
+  const saved = persistLearnerSelection(storage, { id: 'learner-b', name: 'B', grade: 7 })
+  visible = beginSyllabusRead(visible, saved.id)
+  const requestedB = loadLearnerSyllabus({ learnerId: saved.id, getSession, fetchImpl })
+  await Promise.resolve()
+  assert.equal(storage.getItem('learner_id'), 'learner-b')
+  assert.ok(pending.has('/api/syllabus?learnerId=learner-a'))
+  assert.ok(pending.has('/api/syllabus?learnerId=learner-b'))
+
+  const newPayload = { lessons: ['B’s planned lesson'] }
+  pending.get('/api/syllabus?learnerId=learner-b')({ ok: true, json: async () => newPayload })
+  visible = finishSyllabusRead(visible, saved.id, { payload: await requestedB })
+  assert.deepEqual(visible.payload, newPayload)
+
+  pending.get('/api/syllabus?learnerId=learner-a')({ ok: true, json: async () => ({ lessons: ['A’s late lesson'] }) })
+  const afterLateResponse = finishSyllabusRead(visible, 'learner-a', { payload: await requestedA })
+  assert.equal(afterLateResponse, visible)
+  assert.deepEqual(afterLateResponse.payload, newPayload)
 })
 
 test('existing learner selection page still returns to Learner Home', () => {

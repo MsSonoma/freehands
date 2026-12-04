@@ -37,6 +37,7 @@ import { createWorkTimerReward, restoreWorkTimerReward, recordWorkTimerStall, re
 import { ensurePinAllowed, requestFacilitatorPinException } from '@/app/lib/pinGate'
 import FacilitatorOverrideModal from '@/app/components/FacilitatorOverrideModal'
 import { previewFacilitatorQuestion } from '@/app/lib/facilitatorOverrideClient'
+import { postSavedJudgment, SAVED_ANSWER_RETRY_MESSAGE } from '@/app/lib/assessmentJudgmentTransport.mjs'
 import { normalizeFacilitatorQuestionCandidate } from '@/app/lib/facilitatorOverrideQuestion.mjs'
 import { endLessonSession } from '@/app/lib/sessionTracking'
 import { useSessionTracking } from '@/app/hooks/useSessionTracking'
@@ -248,6 +249,7 @@ function WebbPageInner() {
   const [startupError, setStartupError] = useState('')
   const [startupStatus, setStartupStatus] = useState('')
   const retryTurnRef = useRef(null)
+  const cachedResearchGradeRef = useRef(null)
   const pendingWritingReviewRef = useRef(null)
   const writingResumeReplayRef = useRef(false)
   const webbStageRef = useRef(WEBB_SESSION_STAGES.RESEARCH)
@@ -2526,10 +2528,10 @@ function WebbPageInner() {
         }
         return { data: { evaluationStatus: {} }, progress: webbObjectiveProgress(currentObjectives, prepared) }
       }
-      const res = await fetch('/api/webb-objectives', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await postSavedJudgment({
+        url: '/api/webb-objectives', stillCurrent: active,
+        isValid: (value) => value?.evaluationStatus && typeof value.evaluationStatus === 'object' && value?.objectiveEvidence && typeof value.objectiveEvidence === 'object',
+        body: {
           action: 'check', objectives: currentObjectives,
           coveredIndices: current.coveredObj,
           understoodIndices: current.understoodObj,
@@ -2538,11 +2540,8 @@ function WebbPageInner() {
           targetObjectiveIndex: Number.isInteger(targetObjectiveIndex) ? targetObjectiveIndex : null,
           conversation: updatedMessages, lesson: selectedLesson, quick: !recoverNotes, recoverNotes,
           blueprint: compositionBlueprint,
-        }),
+        },
       })
-      if (!active()) return null
-      if (!res.ok) throw new Error('The learning check could not finish.')
-      const data = await res.json()
       if (!active()) return null
       const before = learningStateRef.current
       const merged = mergeWebbObjectiveResult(currentObjectives, before, data, updatedMessages)
@@ -2803,9 +2802,10 @@ function WebbPageInner() {
     setChatLoading(true)
 
     try {
-      const evaluationRes = await fetch('/api/webb-objectives', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const evaluation = await postSavedJudgment({
+        url: '/api/webb-objectives', stillCurrent: () => run === runGenerationRef.current && !webbExecutionFencedRef.current,
+        isValid: (value) => ['correct', 'partial', 'incorrect'].includes(value?.accuracy) && ['sentenceOk', 'slotFit', 'addsNewInformation', 'paragraphFit'].every(key => typeof value[key] === 'boolean'),
+        body: {
           action: 'check-writing', slot,
           controllingIdea: activePlan?.controllingIdea || sourceObjective || objectives[slotIndex] || '',
           sourceObjectives: slotSource.objectives,
@@ -2813,10 +2813,8 @@ function WebbPageInner() {
           text: trimmed, lesson: selectedLesson, priorSentences,
           objective: sourceObjective || objectives[slotIndex] || '', note: slotSource.notes.map(note => note.text).join(' '),
           objectiveIndex: sourceObjectiveIndex ?? slotIndex, totalObjectives: totalSentences,
-        }),
+        },
       })
-      if (!evaluationRes.ok) throw new Error('Writing evaluation failed')
-      const evaluation = await evaluationRes.json()
       if (run !== runGenerationRef.current || webbExecutionFencedRef.current) return
       const attempt = createWritingAttempt({
         objectiveIndex: sourceObjectiveIndex,
@@ -2944,11 +2942,15 @@ function WebbPageInner() {
         ? configuredTarget
         : (!shouldRecoverNotes ? (priorProgress.remainingIndices[0] ?? null) : null)
       const evidenceHistory = nextHistory.filter(message => message?.kind !== 'product_help')
-      const checked = await checkObjectivesAfterTurn(evidenceHistory, currentObjectives, null, {
+      const previousCheck = cachedResearchGradeRef.current
+      const checked = previousCheck?.run === run && previousCheck.history === nextHistory
+        ? previousCheck.checked
+        : await checkObjectivesAfterTurn(evidenceHistory, currentObjectives, null, {
         recoverNotes: shouldRecoverNotes,
         targetObjectiveIndex,
       })
       if (!checked || !active()) return
+      cachedResearchGradeRef.current = { run, history: nextHistory, checked }
       const { progress, data: checkData } = checked
       const missingNoteIndex = progress.missingNoteIndices[0] ?? null
       const researchMidpointThreshold = midpointThreshold(currentObjectives.length)
@@ -2977,9 +2979,10 @@ function WebbPageInner() {
       const masteryStatus = ['partial', 'incorrect', 'reproduced', 'no_answer', 'information_request', 'feedback', 'acknowledgement'].includes(status) ? status : null
       const lastUser = [...nextHistory].reverse().find(message => message.role === 'user')
       const answerRequested = detectsAnswerRequest(lastUser?.content || '')
-      const res = await fetch('/api/webb-chat', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await postSavedJudgment({
+        url: '/api/webb-chat', stillCurrent: active,
+        isValid: value => typeof value?.reply === 'string' && Boolean(value.reply.trim()),
+        body: {
           messages: nextHistory, lesson: selectedLesson,
           media: { video: videoResource || null, article: articleResource ? { title: articleResource.title, source: articleResource.source } : null },
           remainingObjectives: progress.remainingObjectives,
@@ -2992,13 +2995,9 @@ function WebbPageInner() {
           deferTransitionForPlay: transitionPlayDue,
           deferQuestionForPlay: researchMidpointPlayDue,
           masteryStatus,
-        }),
+        },
       })
       if (!active()) return
-      if (!res.ok) throw new Error('Your answer is still here. Mrs. Webb could not continue just yet; retry without typing it again.')
-      const data = await res.json()
-      if (!active()) return
-      if (typeof data.reply !== 'string' || !data.reply.trim()) throw new Error('Mrs. Webb did not return a reply. Please retry.')
       const assistantMsg = objectivePromptMessage(data.reply, activePromptIndex, Number.isInteger(activePromptIndex) ? currentObjectives[activePromptIndex] : '', data.objectivePrompt, {
         id: crypto.randomUUID(), createdAt: new Date().toISOString(),
       })
@@ -3021,8 +3020,9 @@ function WebbPageInner() {
         markObjectiveAssistance(evaluatedTargetIndex, assistanceType, finalHistory.length - 1)
       }
       retryTurnRef.current = null
-    } catch (cause) {
-      if (active()) setCheckError(cause?.message || 'I could not check that answer yet. Your words are still here; retry without repeating them.')
+      cachedResearchGradeRef.current = null
+    } catch {
+      if (active()) setCheckError(SAVED_ANSWER_RETRY_MESSAGE)
     } finally {
       if (active()) setChatLoading(false)
     }

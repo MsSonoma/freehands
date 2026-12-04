@@ -349,7 +349,17 @@ export class ExerciseConversationPhase {
     await this.#askCurrentQuestion()
   }
 
+  #pendingJudgmentAnswer = null
+  #judging = false
+
+  retrySavedAnswer() {
+    const pending = this.#pendingJudgmentAnswer
+    if (!pending || pending.question !== this.#questions[this.#questionIndex]) return
+    return this.submitMessage(pending.text)
+  }
+
   async submitMessage(userText) {
+    if (this.#judging) return
     // Allow sending while Ms. Sonoma is speaking — stops TTS and starts new turn
     if (this.#state === 'awaiting-response') {
       try { this.#audioEngine.stop(); } catch {}
@@ -367,14 +377,21 @@ export class ExerciseConversationPhase {
     // Disable input while Ms. Sonoma processes + responds
     this.#state = 'awaiting-response'
     this.#emitStateChange()
-    this.#emit('exerciseConvMessage', { role: 'user', text: trimmed })
+    const retry = this.#pendingJudgmentAnswer?.question === question && this.#pendingJudgmentAnswer?.text === trimmed
+    this.#pendingJudgmentAnswer = { question, text: trimmed }
+    this.#emit('exerciseGradePending', false)
+    if (!retry) this.#emit('exerciseConvMessage', { role: 'user', text: trimmed })
 
     try {
       const q          = this.#questions[this.#questionIndex]
       const acceptable = buildAcceptableList(q)
-      const isCorrect  = await judgeAnswer(trimmed, acceptable, q)
+      this.#judging = true
+      let isCorrect
+      try { isCorrect = await judgeAnswer(trimmed, acceptable, q) }
+      finally { this.#judging = false }
       if (gen !== this.#submitGen || this.#destroyed) return
 
+      this.#pendingJudgmentAnswer = null
       const correctAnswer = deriveCorrectAnswerText(q, acceptable) || String(q.answer || '')
       const attemptNumber = this.#wrongAttempts + 1
       this.#answers.push({
@@ -482,6 +499,7 @@ export class ExerciseConversationPhase {
     } catch (err) {
       console.error('[ExerciseConversationPhase] submitMessage error:', err)
       if (gen === this.#submitGen && !this.#destroyed) {
+        if (this.#pendingJudgmentAnswer?.question === this.#questions[this.#questionIndex]) this.#emit('exerciseGradePending', true)
         this.#state = 'chatting'
         this.#emitStateChange()
         const question = this.#questions[this.#questionIndex]
