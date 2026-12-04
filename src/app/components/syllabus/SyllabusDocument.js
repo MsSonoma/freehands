@@ -200,6 +200,11 @@ export default function SyllabusDocument({
   isForecastRecoveryRequired = () => false,
   planningBusy = false,
   onWeekChange = null,
+  onViewChange = null,
+  reviewProjectionStatus = null,
+  historyLoading = false,
+  historyReadError = null,
+  onRetryHistory = null,
   restoreWeekStart = '',
   focusPlannedDate = '',
   focusLessonKey = '',
@@ -221,6 +226,7 @@ export default function SyllabusDocument({
     if (typeof window === 'undefined') return
     try { window.dispatchEvent(new CustomEvent('ms:syllabus:view-changed', { detail: { view: viewMode } })) } catch {}
   }, [viewMode])
+  useEffect(() => { onViewChange?.(viewMode) }, [onViewChange, viewMode])
   const [selectedMonthStart, setSelectedMonthStart] = useState(() => monthStartFor(restoreWeekStart || today))
   const [selectedMonthDate, setSelectedMonthDate] = useState('')
   const selectedWeekRef = useRef(null)
@@ -368,6 +374,10 @@ export default function SyllabusDocument({
         </div>}
       </header>
 
+      {reviewProjectionStatus === 'pending' && <p role="status" style={{ fontSize: 13, color: '#655d54' }}>Checking review readiness...</p>}
+      {reviewProjectionStatus === 'unavailable' && <p role="status" style={{ fontSize: 13, color: '#655d54' }}>Review status is temporarily unavailable. Lessons are still shown.</p>}
+      {historyLoading && <p role="status" style={{ fontSize: 13, color: '#655d54' }}>Loading older syllabus details...</p>}
+      {historyReadError && <p role="status" style={{ fontSize: 13, color: '#7c5f25' }}>{historyReadError} {onRetryHistory && <button type="button" onClick={onRetryHistory}>Retry</button>}</p>}
       {viewMode === 'week' && <>
       <nav className={styles.timelineNav} aria-label="Syllabus timeline navigation">
         <button type="button" onClick={() => move('earlier')}>&larr; Previous week</button>

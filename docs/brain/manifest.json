@@ -71,9 +71,13 @@
       "on-demand Slate practice",
       "owner-scoped Realtime invalidation",
       "two Syllabus live updates",
-      "forecast evidence reconsideration"
+      "forecast evidence reconsideration",
+      "staged syllabus reads",
+      "deferred review readiness",
+      "older history on demand",
+      "Server-Timing and first-week paint"
     ],
-    "last_updated": "2026-12-04T01:09:21Z",
+    "last_updated": "2026-12-04T01:31:02Z",
     "status": "active-development"
   },
   "learner-home": {

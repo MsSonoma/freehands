@@ -20,6 +20,7 @@ import GeneratePortfolioModal from '@/app/components/syllabus/GeneratePortfolioM
 import { getSupabaseClient } from '@/app/lib/supabaseClient'
 import { useSyllabusLiveUpdates } from '@/app/hooks/useSyllabusLiveUpdates'
 import { loadLearnerSyllabus } from '@/app/learn/syllabusRead.mjs'
+import { afterSyllabusPaint, needsSyllabusHistory } from '@/app/lib/syllabus/stagedRead.mjs'
 import { syllabusForecastInputIdentity } from '@/app/lib/syllabus/liveUpdates.mjs'
 import { requestFacilitatorPinException } from '@/app/lib/pinGate'
 import { acquirePageScrollLock } from '@/app/lib/scrollLock.mjs'
@@ -149,6 +150,10 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
   })
   const [showPortfolio, setShowPortfolio] = useState(false)
   const [initialSyllabusView, setInitialSyllabusView] = useState('week')
+  const [activeSyllabusView, setActiveSyllabusView] = useState(null)
+  const [detailState, setDetailState] = useState({ learnerId: '', view: '', error: '' })
+  const selectedRange = useRef({})
+  selectedRange.current = { view: activeSyllabusView || initialSyllabusView, weekStart: selectedWeekStart }
   const [replacingLineage, setReplacingLineage] = useState('')
   const [historyOccurrenceId, setHistoryOccurrenceId] = useState('')
   const [selectedSyllabusLesson, setSelectedSyllabusLesson] = useState(null)
@@ -264,6 +269,7 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
   async function loadCurrent(id = learnerId) {
     if (!id || !token) return
     const sequence = ++loadSequence.current
+    const started = performance.now()
     const requestIsCurrent = () => sequence === loadSequence.current && pageIdentity.current.startsWith(`${id}:`)
     const preserveVisibleContent = Boolean(syllabus && pageIdentity.current.startsWith(`${id}:`))
     setLoading(!preserveVisibleContent)
@@ -271,12 +277,12 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
     setSyllabusHydrated(false)
     setError('')
     try {
-      const shellResponse = await fetch(`/api/syllabus?learnerId=${encodeURIComponent(id)}&view=shell`, {
-        cache: 'no-store',
-        headers: { Authorization: `Bearer ${token}` },
+      const read = (view) => loadLearnerSyllabus({
+        learnerId: id,
+        getSession: async () => ({ data: { session: { access_token: token } } }),
+        view,
       })
-      const shell = await shellResponse.json()
-      if (!shellResponse.ok) throw new Error(shell.error || 'Could not load Syllabus')
+      const shell = await read('base')
       if (!requestIsCurrent()) return
 
       forecastRequestSequence.current++
@@ -287,7 +293,7 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
       setNewSubject('')
       setAvailableSubjects([])
       // Preserve the visible document until its full replacement arrives.
-      setSyllabus(current => Array.isArray(current?.timeline_items) ? current : shell)
+      setSyllabus(current => current?.active_revision?.id && current.active_revision.id === shell?.active_revision?.id && Array.isArray(current.timeline_items) ? current : shell)
       setLoading(false)
 
       if (!shell.has_active_syllabus) {
@@ -296,17 +302,18 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
         return
       }
 
-      await yieldToBrowser()
+      await afterSyllabusPaint()
+      if (!requestIsCurrent()) return
+      try {
+        performance.clearMeasures('sonoma:syllabus:facilitator:first-week')
+        performance.measure('sonoma:syllabus:facilitator:first-week', { start: started, end: performance.now() })
+      } catch {}
+
+      const view = needsSyllabusHistory({ ...selectedRange.current, today: shell.resolved_today }) ? 'full' : 'current-details'
+      const json = await read(view)
       if (!requestIsCurrent()) return
 
-      const response = await fetch(`/api/syllabus?learnerId=${encodeURIComponent(id)}`, {
-        cache: 'no-store',
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      const json = await response.json()
-      if (!response.ok) throw new Error(json.error || 'Could not load Syllabus contents')
-      if (!requestIsCurrent()) return
-
+      setDetailState({ learnerId: id, view, error: '' })
       setSyllabus(json)
       setLearningProposal(json.proposed_learning_forecast ? {
         proposal_revision: json.proposed_learning_forecast.revision,
@@ -335,7 +342,10 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
   const liveReadPausedRef = useRef(liveReadPaused)
   liveReadPausedRef.current = liveReadPaused
 
-  useSyllabusLiveUpdates({
+  const historyNeeded = needsSyllabusHistory({ ...selectedRange.current, today: syllabus?.resolved_today })
+  const historyReady = detailState.learnerId === learnerId && detailState.view === 'full'
+  const historyError = detailState.learnerId === learnerId ? detailState.error : ''
+  const queueSyllabusRefresh = useSyllabusLiveUpdates({
     learnerId,
     enabled: Boolean(isAuthenticated && learnerId && token),
     paused: liveReadPaused,
@@ -343,12 +353,14 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
       const id = learnerId
       const sequence = loadSequence.current
       const current = () => !signal.aborted && sequence === loadSequence.current && pageIdentity.current.startsWith(`${id}:`)
+      const view = needsSyllabusHistory({ ...selectedRange.current, today: syllabus?.resolved_today }) ? 'full' : 'current-details'
       let json
       try {
         json = await loadLearnerSyllabus({
           learnerId: id,
           getSession: async () => ({ data: { session: { access_token: token } } }),
           signal,
+          view,
         })
       } catch (cause) {
         if (current() && [401, 403, 404].includes(cause?.status)) {
@@ -356,11 +368,14 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
           setLearningProposal(null)
           setSyllabusHydrated(false)
           setError(cause.message)
+        } else if (current() && view === 'full') {
+          setDetailState(previous => ({ ...previous, learnerId: id, error: 'Older syllabus details could not be loaded.' }))
         }
         return
       }
       if (!current()) return
       if (liveReadPausedRef.current) return false
+      if (detailState.learnerId !== id || detailState.view !== view || detailState.error) setDetailState({ learnerId: id, view, error: '' })
       if (JSON.stringify(syllabus) === JSON.stringify(json)) return
       const forecastInputsChanged = syllabusForecastInputIdentity(syllabus) !== syllabusForecastInputIdentity(json)
       setSyllabus(json)
@@ -373,6 +388,10 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
       if (forecastInputsChanged) setForecastRefreshSequence(current => current + 1)
     },
   })
+
+  useEffect(() => {
+    if (historyNeeded && !historyReady && !historyError && syllabus?.has_active_syllabus) queueSyllabusRefresh()
+  }, [historyNeeded, historyReady, historyError, syllabus?.has_active_syllabus, queueSyllabusRefresh])
 
   useEffect(() => {
     if (!syllabusHydrated || materializingLineage || replacingLineage || working) return undefined
@@ -1199,6 +1218,11 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
               isForecastRecoveryRequired={(item) => recoveryRequiredLineages.has(item.lineage_id)}
               planningBusy={working || Boolean(materializingLineage)}
               onWeekChange={(weekStart) => setSelectedWeekStart(weekStart)}
+              onViewChange={setActiveSyllabusView}
+              reviewProjectionStatus={error && syllabus.review_projection_status === 'pending' ? 'unavailable' : syllabus.review_projection_status}
+              historyLoading={historyNeeded && !historyReady && !historyError}
+              historyReadError={historyNeeded ? historyError : ''}
+              onRetryHistory={queueSyllabusRefresh}
               restoreWeekStart={selectedWeekStart}
               focusPlannedDate={returnFocus.plannedDate}
               focusLessonKey={returnFocus.lessonKey}

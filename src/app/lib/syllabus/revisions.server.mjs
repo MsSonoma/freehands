@@ -60,15 +60,20 @@ function carryForwardProposalKey({ sourceProposal, activeRevisionId, items }) {
   return `learning-forecast-rebase-v1:${createHash('sha256').update(JSON.stringify(identity)).digest('hex')}`
 }
 
-export async function getActiveSyllabus({ repository, admin, facilitatorId, learnerId, now = new Date(), fallbackTimeZone, verifyLessonAccess, view = 'full' }) {
+export async function getActiveSyllabus({ repository, admin, facilitatorId, learnerId, now = new Date(), fallbackTimeZone, verifyLessonAccess, view = 'full', markPhase = () => {} }) {
+  const identityStarted = performance.now()
   const learner = await requireOwnedLearner(repository, learnerId, facilitatorId)
-  const profileTimeZone = typeof repository.findFacilitatorTimeZone === 'function' ? await repository.findFacilitatorTimeZone(facilitatorId) : null
+  const [syllabus, profileTimeZone] = await Promise.all([
+    repository.findSyllabus(facilitatorId, learnerId),
+    typeof repository.findFacilitatorTimeZone === 'function' ? repository.findFacilitatorTimeZone(facilitatorId) : null,
+  ])
   const calendar = resolveCalendarContext({ now, profileTimeZone, fallbackTimeZone })
-  const syllabus = await repository.findSyllabus(facilitatorId, learnerId)
   if (!syllabus?.active_revision_id) {
+    markPhase('identity', identityStarted)
     return { has_active_syllabus: false, syllabus: syllabus || null, active_revision: null, forecast_items: [], resolved_today: calendar.today, resolved_timezone: calendar.timeZone }
   }
   const activeRevision = await repository.findRevision(syllabus.active_revision_id, syllabus.id)
+  markPhase('identity', identityStarted)
   if (!activeRevision) throw new SyllabusError('The active Syllabus revision could not be found', 500, 'ACTIVE_REVISION_MISSING')
   if (view === 'shell') {
     return {
@@ -82,9 +87,37 @@ export async function getActiveSyllabus({ repository, admin, facilitatorId, lear
       resolved_timezone: calendar.timeZone,
     }
   }
-  const { forecastItems, associations, slateAssignments, slateCompletions, schedules, restartIntents, sessions, sessionEvents, legacyActivities, noSchoolDates, lessonMetadata, slateEvidenceReports, slateReviewReports, removedOccurrences } = await loadSyllabusTimelineInputs({
-    repository, admin, facilitatorId, learner, activeRevision, verifyLessonAccess, includeSlateEvidence: true,
-  })
+  const staged = view === 'base' || view === 'current-details'
+  const timelineStarted = performance.now()
+  const loadForecastMetadata = async () => {
+    const metadataStarted = performance.now()
+    // All three reads are scoped to the syllabus and revision verified above.
+    const loadProposal = async () => {
+      const revision = typeof repository.findLatestLearningForecastProposal === 'function'
+        ? await repository.findLatestLearningForecastProposal(syllabus.id, activeRevision.id)
+        : null
+      return revision ? { revision, forecast_items: await repository.listForecastItems(revision.id) } : null
+    }
+    const [proposal, generationStates] = await Promise.all([
+      loadProposal(),
+      typeof repository.listForecastMaterializationStates === 'function'
+        ? repository.listForecastMaterializationStates(syllabus.id) : [],
+    ])
+    markPhase('forecast_metadata', metadataStarted)
+    return { proposal, generationStates }
+  }
+
+  const [inputs, { proposal, generationStates }] = await Promise.all([
+    loadSyllabusTimelineInputs({
+      repository, admin, facilitatorId, learner, activeRevision, verifyLessonAccess,
+      // Evidence reports append optional display annotations only. The normal
+      // execution/completion rows still determine the exact occurrence state.
+      ...(staged ? {} : { includeSlateEvidence: true }),
+    }).finally(() => markPhase('timeline_inputs', timelineStarted)),
+    view === 'base' ? { proposal: null, generationStates: [] } : loadForecastMetadata(),
+  ])
+  const { forecastItems, associations, slateAssignments, slateCompletions, schedules, restartIntents, sessions, sessionEvents, legacyActivities, noSchoolDates, lessonMetadata, slateEvidenceReports, slateReviewReports, removedOccurrences } = inputs
+  const composeStarted = performance.now()
   const timelineItems = composeSyllabusLessonTimeline({
     activeRevision,
     forecastItems,
@@ -105,24 +138,17 @@ export async function getActiveSyllabus({ repository, admin, facilitatorId, lear
     today: calendar.today,
     timeZone: calendar.timeZone,
   })
-  const learningForecastRevision = typeof repository.findLatestLearningForecastProposal === 'function'
-    ? await repository.findLatestLearningForecastProposal(syllabus.id, activeRevision.id)
-    : null
-  const learningForecastItems = learningForecastRevision ? await repository.listForecastItems(learningForecastRevision.id) : []
-  // Ownership is verified above; expose only status, never raw storage errors.
-  const generationStates = typeof repository.listForecastMaterializationStates === 'function'
-    ? await repository.listForecastMaterializationStates(syllabus.id) : []
+  markPhase('compose', composeStarted)
   return {
     has_active_syllabus: true,
     syllabus,
     active_revision: activeRevision,
-    forecast_items: withLessonGenerationStates(forecastItems, generationStates),
-    timeline_items: withLessonGenerationStates(timelineItems, generationStates),
+    forecast_items: view === 'base' ? forecastItems : withLessonGenerationStates(forecastItems, generationStates),
+    timeline_items: view === 'base' ? timelineItems : withLessonGenerationStates(timelineItems, generationStates),
     no_school_dates: noSchoolDates,
-    proposed_learning_forecast: learningForecastRevision ? {
-      revision: learningForecastRevision,
-      forecast_items: learningForecastItems,
-    } : null,
+    proposed_learning_forecast: proposal,
+    ...(view === 'base' && learner.daily_followups_enabled !== true && learner.weekly_reviews_enabled !== true
+      ? { review_projection_status: 'disabled' } : {}),
     resolved_today: calendar.today,
     resolved_timezone: calendar.timeZone,
   }

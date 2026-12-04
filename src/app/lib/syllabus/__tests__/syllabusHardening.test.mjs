@@ -123,20 +123,18 @@ test('facilitator Syllabus follows Supabase token refreshes instead of freezing 
   assert.match(page.slice(authSubscription), /data\?\.subscription\?\.unsubscribe\?\.\(\)/)
 })
 
-test('facilitator Syllabus paints a shell, yields, hydrates full contents, then permits automatic forecasting', () => {
+test('facilitator paints the base lesson rows before details enable forecast and edit controls', () => {
   const page = fs.readFileSync(path.resolve('src/app/facilitator/page.js'), 'utf8')
   const route = fs.readFileSync(path.resolve('src/app/api/syllabus/route.js'), 'utf8')
-  const shellRequest = page.indexOf('&view=shell')
-  const yieldAfterShell = page.indexOf('await yieldToBrowser()', shellRequest)
-  const fullRequest = page.indexOf('const response = await fetch(`/api/syllabus?learnerId=', yieldAfterShell)
-  assert.ok(shellRequest >= 0)
-  assert.ok(yieldAfterShell > shellRequest)
-  assert.ok(fullRequest > yieldAfterShell)
-  assert.match(page, /contentLoading/)
+  const initialRows = page.indexOf("const shell = await read('base')")
+  const visible = page.indexOf('setLoading(false)', initialRows)
+  const afterPaint = page.indexOf('await afterSyllabusPaint()', visible)
+  const details = page.indexOf('const json = await read(view)', afterPaint)
+  assert.ok(initialRows >= 0 && visible > initialRows && afterPaint > visible && details > afterPaint)
   assert.match(page, /if \(!syllabusHydrated \|\| materializingLineage \|\| replacingLineage \|\| working\) return undefined/)
   assert.match(page, /contentLoading=\{contentLoading && !Array\.isArray\(syllabus\.timeline_items\)\}/)
   assert.match(page, /onEditSection=\{planningAccess\.can_change_intent && syllabusHydrated/)
-  assert.match(route, /searchParams\.get\('view'\) === 'shell' \? 'shell' : 'full'/)
+  assert.match(route, /\['shell', 'base', 'current-details'\]\.includes\(requestedView\)/)
 })
 
 test('facilitator Syllabus keeps final document chrome stable while contents hydrate', () => {

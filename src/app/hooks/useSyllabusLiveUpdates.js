@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { getSupabaseClient } from '@/app/lib/supabaseClient'
 import { connectSyllabusSignal, createSyllabusRevalidator } from '@/app/lib/syllabus/liveUpdates.mjs'
 
@@ -51,4 +51,5 @@ export function useSyllabusLiveUpdates({ learnerId, enabled, paused = false, ref
   }, [enabled, learnerId])
 
   useEffect(() => { if (!paused) active.current?.resume() }, [paused])
+  return useCallback(() => active.current?.invalidate(), [])
 }

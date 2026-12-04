@@ -1,5 +1,11 @@
 # Active Syllabus Lesson Timeline
 
+## Fast first view and deferred details
+
+Both Syllabi show the active plan from the opt-in base projection first. Base keeps canonical ownership, occurrence IDs, and lesson readiness; it skips proposal/materialization decorations, historical Slate evidence annotations, and the separate review-readiness pass. A pending review state is not the same as a locked or unavailable review. After rendering the base rows, request current-details for review readiness and facilitator proposal/receipt state. Browsing an older week or the month view requests the existing full historical projection. Existing occurrence detail routes still own transcript/report access. Live updates revalidate what is being viewed without blanking the previous week.
+
+Server-Timing records authenticated request phases (identity, timeline inputs, forecast metadata, composition, reviews). In the browser, Performance marks named sonoma:syllabus:learner:first-week and sonoma:syllabus:facilitator:first-week record time from starting the initial syllabus read until the first base paint opportunity, without sending learner data. This is not session launch time.
+
 ## Live updates on Learn and Facilitator
 
 The two open Syllabus documents subscribe to a learner-filtered Supabase Realtime signal. The signal table contains only learner ID, version, and change timestamp; owner-only RLS matches the current Syllabus API. Browser clients cannot write signals. Active planning changes, session starts/terminal events, and committed review changes invalidate the existing authorized read model. Session heartbeats and unadopted forecast revisions do not trigger invalidations.

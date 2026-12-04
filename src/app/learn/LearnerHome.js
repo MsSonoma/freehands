@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useMemo, useRef, useState, Suspense } from 'react'
 import { useSyllabusLiveUpdates } from '@/app/hooks/useSyllabusLiveUpdates'
+import { needsSyllabusHistory, readSyllabusInStages } from '@/app/lib/syllabus/stagedRead.mjs'
 import { useRouter } from 'next/navigation'
 import { getSupabaseClient } from '@/app/lib/supabaseClient'
 import { featuresForTier, resolveEffectiveTier } from '@/app/lib/entitlements'
@@ -153,7 +154,7 @@ function LessonsPageInner(){
     loading: lessonHistoryLoading,
     error: lessonHistoryError,
     refresh: refreshLessonHistory,
-  } = useLessonHistory(learnerId, { limit: 150, refreshKey: refreshTrigger })
+  } = useLessonHistory(syllabusStatus === 'ready' ? learnerId : null, { limit: 150, refreshKey: refreshTrigger })
 
   const completedLessonCount = useMemo(() => Object.keys(lessonHistoryLastCompleted || {}).length, [lessonHistoryLastCompleted])
   const activeLessonCount = useMemo(() => Object.keys(lessonHistoryInProgress || {}).length, [lessonHistoryInProgress])
@@ -277,6 +278,14 @@ function LessonsPageInner(){
   }, [])
 
   const liveSyllabusRead = useRef(null)
+  const [syllabusWeek, setSyllabusWeek] = useState('')
+  const [syllabusView, setSyllabusView] = useState('week')
+  const [syllabusDetail, setSyllabusDetail] = useState({ learnerId: '', view: '' })
+  const rangeRef = useRef({})
+  rangeRef.current = { view: syllabusView, weekStart: syllabusWeek }
+  const needsHistory = needsSyllabusHistory({ ...rangeRef.current, today: syllabusPayload?.resolved_today })
+  const historyLoading = needsHistory && (syllabusDetail.learnerId !== learnerId || syllabusDetail.view !== 'full') && !syllabusError
+
   useEffect(() => {
     if (!learnerId || isDemoLearnerId(learnerId)) {
       setSyllabusRead({ learnerId: learnerId || '', status: learnerId ? 'ready' : 'idle', payload: null, error: '' })
@@ -284,34 +293,57 @@ function LessonsPageInner(){
     }
     let cancelled = false
     let inFlight = null
+    let today = ''
+    let loadedView = ''
     const controller = new AbortController()
-    const load = () => {
-      setSyllabusRead((current) => beginSyllabusRead(current, learnerId))
-      const read = loadLearnerSyllabus({
-        learnerId,
-        getSession: () => getSupabaseClient()?.auth.getSession(),
-        signal: controller.signal,
-      }).then((payload) => {
-        if (!cancelled) setSyllabusRead((current) => finishSyllabusRead(current, learnerId, { payload }))
-      }).catch((cause) => {
-        if (!cancelled) setSyllabusRead((current) => finishSyllabusRead(current, learnerId, { error: cause?.message || 'Could not load the Syllabus', discardPayload: [401, 403].includes(cause?.status) }))
-      }).finally(() => { if (inFlight === read) inFlight = null })
-      inFlight = read
-      return read
+    const current = () => !cancelled && !controller.signal.aborted
+    const wantsHistory = (date) => needsSyllabusHistory({ ...rangeRef.current, today: date || today })
+    const read = (view) => loadLearnerSyllabus({
+      learnerId,
+      getSession: () => getSupabaseClient()?.auth.getSession(),
+      signal: controller.signal,
+      view,
+    })
+    const apply = (payload, view) => {
+      if (!current()) return
+      today = payload?.resolved_today || today
+      loadedView = view
+      setSyllabusRead((previous) => finishSyllabusRead(previous, learnerId, { payload }))
+      setSyllabusDetail({ learnerId, view })
     }
-    const refresh = async (signal) => {
-      // If a socket hint arrived during the initial read, read again afterward.
-      if (inFlight) await inFlight
-      if (!cancelled && !signal.aborted) await load()
+    const recordError = (cause) => {
+      if (!current()) return
+      const discardPayload = [401, 403, 404].includes(cause?.status)
+      setSyllabusRead((previous) => finishSyllabusRead(previous, learnerId, {
+        error: cause?.message || 'Could not load the Syllabus', discardPayload,
+      }))
+    }
+    const load = (task) => {
+      const pending = task().catch(recordError).finally(() => { if (inFlight === pending) inFlight = null })
+      inFlight = pending
+      return pending
+    }
+    setSyllabusRead((previous) => beginSyllabusRead(previous, learnerId))
+    void load(() => readSyllabusInStages({
+      read, onBase: (payload) => apply(payload, 'base'), onDetails: apply, wantsHistory, isCurrent: current, role: 'learner',
+    }))
+    const refresh = async (signal, onlyHistory = false) => {
+      while (inFlight && current() && !signal?.aborted) await inFlight
+      if (!current() || signal?.aborted || (onlyHistory && (loadedView === 'full' || !wantsHistory()))) return
+      const view = wantsHistory() ? 'full' : 'current-details'
+      await load(async () => apply(await read(view), view))
     }
     liveSyllabusRead.current = refresh
-    void load()
     return () => {
       cancelled = true
       if (liveSyllabusRead.current === refresh) liveSyllabusRead.current = null
       controller.abort()
     }
   }, [learnerId, refreshTrigger])
+
+  useEffect(() => {
+    if (needsHistory) void liveSyllabusRead.current?.(null, true)
+  }, [needsHistory, learnerId])
 
   useSyllabusLiveUpdates({
     learnerId,
@@ -1146,6 +1178,10 @@ function LessonsPageInner(){
             forecastItems={syllabusModel.forecast_items}
             timelineItems={syllabusModel.timeline_items}
             noSchoolDates={syllabusPayload?.no_school_dates || []}
+            onWeekChange={setSyllabusWeek}
+            onViewChange={setSyllabusView}
+            reviewProjectionStatus={syllabusError && syllabusPayload?.review_projection_status === "pending" ? "unavailable" : syllabusPayload?.review_projection_status}
+            historyLoading={historyLoading}
             role="learner"
             learnerId={learnerId || ''}
             planTier={planTier}

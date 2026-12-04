@@ -20,7 +20,7 @@ export function omitStaleLessonKeys(current, staleKeys, normalizeKey = (key) => 
   return kept.length === entries.length ? current : Object.fromEntries(kept)
 }
 
-export async function loadLearnerSyllabus({ learnerId, getSession, fetchImpl = fetch, signal, timeoutMs = 35000 }) {
+export async function loadLearnerSyllabus({ learnerId, getSession, fetchImpl = fetch, signal, timeoutMs = 35000, view = "full" }) {
   const controller = new AbortController()
   let timer
   let onAbort
@@ -42,7 +42,8 @@ export async function loadLearnerSyllabus({ learnerId, getSession, fetchImpl = f
       const { data: { session } = {} } = await getSession() || {}
       if (!session?.access_token) throw Object.assign(new Error('Syllabus access is unavailable in this session'), { status: 401 })
       if (controller.signal.aborted) throw new Error('Syllabus request cancelled')
-      const response = await fetchImpl(`/api/syllabus?learnerId=${encodeURIComponent(learnerId)}`, {
+      const suffix = ["base", "current-details"].includes(view) ? `&view=${view}` : "";
+      const response = await fetchImpl(`/api/syllabus?learnerId=${encodeURIComponent(learnerId)}${suffix}`, {
         cache: 'no-store',
         headers: { Authorization: `Bearer ${session.access_token}` },
         signal: controller.signal,
