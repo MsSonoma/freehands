@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { authorizeProtectedOccurrence, getProtectedBrowserSessionId, prepareProtectedBrowserSessionForOccurrence, startProtectedInstructionalSession } from '../executionClient.js'
+import { authorizeProtectedOccurrence, getProtectedBrowserSessionId, prepareProtectedBrowserSessionForOccurrence, startWithRefreshedExecutionProof, startProtectedInstructionalSession } from '../executionClient.js'
 
 const LEARNER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const LEGACY_OCCURRENCE = 'legacy:generated/legacy.json:2026-08-28'
@@ -143,4 +143,34 @@ test('a denied or abandoned opening cannot proceed to a protected session', asyn
   await assert.rejects(startProtectedInstructionalSession({
     ...scope, beforeStart:async()=>{ waiting=false; }, stillCurrent:()=>waiting,
   },{ ...noStart, authorizeProtectedOccurrence:async()=>({occurrenceId:LEGACY_OCCURRENCE}) }),/cancelled/);
+});
+
+test('a long-open lesson can resume or restart after one stale-proof denial', async () => {
+  const calls=[];
+  const result=await startWithRefreshedExecutionProof({
+    occurrenceId: LEGACY_OCCURRENCE,
+    start: async occurrence => {
+      assert.equal(occurrence, LEGACY_OCCURRENCE);
+      calls.push('start');
+      if (calls.length === 1) throw Object.assign(new Error('expired'), { code:'SYLLABUS_EXECUTION_DENIED' });
+      return {id:'same protected attempt'};
+    },
+    refreshAuthorization:async()=>{ calls.push('refresh'); return {occurrenceId:LEGACY_OCCURRENCE}; },
+  });
+  assert.equal(result.id,'same protected attempt');
+  assert.deepEqual(calls,['start','refresh','start']);
+});
+
+test('an ownership denial is not retried and a different occurrence is not silently restarted', async () => {
+  const reject = code => Object.assign(new Error('denied'), {code});
+  await assert.rejects(startWithRefreshedExecutionProof({
+    occurrenceId:LEGACY_OCCURRENCE, start:async()=>{throw reject('FORBIDDEN');},
+    refreshAuthorization:async()=>assert.fail('ownership must not be retried'),
+  }), /denied/);
+  let starts=0;
+  await assert.rejects(startWithRefreshedExecutionProof({
+    occurrenceId:LEGACY_OCCURRENCE, start: async()=>{ starts++; throw reject('SYLLABUS_EXECUTION_DENIED'); },
+    refreshAuthorization:async()=>({occurrenceId:'a different scheduled lesson'}),
+  }), /saved work was kept/);
+  assert.equal(starts,1);
 });

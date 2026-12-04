@@ -65,26 +65,23 @@ test('baseline and retention remain behind canonical identity and ahead of instr
   assert.match(startSession, /target && target !== 'idle'[\s\S]*?RESUME_AFTER_INSTRUCTION/)
 })
 
-test('resume reuses tracking identity and Start Over restarts immediately', () => {
+test('resume reuses tracking identity and Start Over keeps the checkpoint until ownership is confirmed', () => {
   assert.ok(trackingHook.includes('return sessionStartResultRef.current || { id: sessionIdRef.current };'))
   assert.ok(trackingHook.includes('sessionStartResultRef.current = result'))
-  assert.match(sessionPage, /startOverInProgressRef\.current = true[\s\S]*?resumePhaseRef\.current = null[\s\S]*?Restart immediately after the educator chooses Start Over.[\s\S]*?setCurrentPhase\('idle'\)/)
-
-  const startOver = between(
-    sessionPage,
-    'startOverInProgressRef.current = true',
-    'disabled={!(audioReady && snapshotLoaded) || startSessionLoading}'
-  )
-  assert.match(startOver, /await handleStartSessionClick\(\{ ignoreResume: true \}\)/)
-  assert.doesNotMatch(startOver, /startTrackedSession/)
+  const click = between(sessionPage, 'startOverInProgressRef.current = true', 'disabled={!(audioReady && snapshotLoaded) || startSessionLoading}')
+  assert.match(click, /await handleStartSessionClick\(\{ ignoreResume: true, restartSavedAttempt: true \}\)/)
+  assert.doesNotMatch(click, /deleteSnapshot|resetTranscriptState|startTrackedSession/)
+  const startSession = between(sessionPage, 'const startSession = async', 'const handleStartSessionClick = useCallback')
+  assertOrdered(startSession, ['const sessionResult = await requireProtectedSessionCreation', 'if (sessionResult?.conflict)', 'trackedSessionIdForEvidence = sessionResult.id', 'bindExecutionOwner', 'await resetOwnedSavedAttempt()', 'evidenceClient.initialize({'])
+  const reset = between(sessionPage, 'const resetOwnedSavedAttempt = async', 'const startSession = async')
+  assertOrdered(reset, ['confirmExecutionOwner:', 'if (!result?.ok) throw', 'resumePhaseRef.current = null', 'resetTranscriptState()'])
 })
-
 test('pre-start conflict checks are read-only while start and takeover stay protected', () => {
   const preBegin = between(sessionPage, '// Pre-Begin conflict watch:', '// Initialize TimerService')
   assert.match(preBegin, /checkLessonSessionConflict/)
   assert.doesNotMatch(preBegin, /startTrackedSession|\/execution\/start/)
   assert.match(trackingClient, /Check-only:[\s\S]*?Does NOT create or modify any session rows/)
-  assert.match(sessionPage, /requireProtectedSessionCreation\(\(\) => withTimeout\([\s\S]*?startTrackedSession\(/)
+  assert.match(sessionPage, /requireProtectedSessionCreation\(\(\) => startWithRefreshedExecutionProof\([\s\S]*?startTrackedSession\(/)
   assert.match(sessionPage, /fetch\('\/api\/syllabus\/execution\/takeover'/)
   assert.match(sessionPage, /startTrackedSession\([\s\S]{0,500}true,[\s\S]{0,500}expectedConflict\.id/)
 })

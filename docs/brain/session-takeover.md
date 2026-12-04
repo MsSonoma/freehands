@@ -69,6 +69,8 @@ Authenticated browser code may read permitted session state and perform retained
 
 ## Start and Takeover Flow
 
+If protected start rejects an expired or replaced execution proof, the client requests a fresh decision once for the same teacher, learner, lesson, and occurrence, then retries the start that made no writes. Do not clear the saved checkpoint first. Do not reattempt ownership or PIN denials automatically, adopt a different occurrence, or relax the exact cross-device takeover checks. Authorization recovery does not create a new mastery attempt by itself.
+
 ### Normal protected start
 
 1. The page obtains and validates its scoped Syllabus execution authorization.

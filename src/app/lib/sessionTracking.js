@@ -76,9 +76,12 @@ export async function startLessonSession(learnerId, lessonId, browserSessionId =
     });
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      const error = new Error(response.status === 403
-        ? 'This lesson is no longer authorized. Return to the Syllabus and try again.'
-        : 'Unable to start this lesson securely. Please try again.');
+      const message = payload?.code === 'SYLLABUS_EXECUTION_DENIED'
+        ? 'The lesson permission check expired. Please try again.'
+        : response.status === 401 ? 'Sign in again to open this lesson.'
+          : response.status === 403 ? (payload?.error || 'This lesson cannot be opened from this session.')
+            : 'Unable to start this lesson securely. Please try again.';
+      const error = new Error(message);
       error.code = payload?.code || 'SESSION_START_FAILED';
       throw error;
     }

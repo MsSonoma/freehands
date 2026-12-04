@@ -136,11 +136,28 @@ export async function authorizeProtectedTakeover({ learnerId, lessonKey, occurre
   if (!response.ok || !result?.ok) throw new Error(result?.error || 'This lesson takeover could not be authorized.')
   return result
 }
+// A stale proof is not a change to the facilitator's authority. Retry only
+// the specific pre-mutation proof rejection, never an ownership/PIN denial.
+export async function startWithRefreshedExecutionProof({ occurrenceId, start, refreshAuthorization, stillCurrent = () => true }) {
+  if (!stillCurrent()) throw new Error('Opening was cancelled.')
+  try { return await start(occurrenceId) }
+  catch (error) {
+    if (error?.code !== 'SYLLABUS_EXECUTION_DENIED') throw error
+    if (!stillCurrent()) throw new Error('Opening was cancelled.')
+    const refreshed = await refreshAuthorization()
+    if (!stillCurrent()) throw new Error('Opening was cancelled.')
+    if (refreshed?.occurrenceId !== occurrenceId) {
+      throw new Error('This scheduled lesson changed while the page was open. Your saved work was kept. Open the lesson from the Syllabus again.')
+    }
+    return start(occurrenceId)
+  }
+}
+
 export async function startProtectedInstructionalSession({ learnerId, lessonKey, occurrenceId, instructionalTeacher, requestPin, beforeStart, stillCurrent = () => true }, deps = {}) {
   if (!['sonoma', 'webb', 'slate'].includes(instructionalTeacher)) throw new Error('A valid instructional teacher assignment is required.')
   const authorize = deps.authorizeProtectedOccurrence || authorizeProtectedOccurrence
   const requestAuthorization = () => authorize({ learnerId, lessonKey, occurrenceId, instructionalTeacher, requestPin }, deps)
-  let authorization = await requestAuthorization()
+  const authorization = await requestAuthorization()
   const assertCurrent = () => { if (!stillCurrent()) throw new Error('Opening was cancelled.') }
   assertCurrent()
   // Planning may run after permission but must finish before writing a session.
@@ -149,20 +166,10 @@ export async function startProtectedInstructionalSession({ learnerId, lessonKey,
   if (!browserSessionId) throw new Error('A secure browser session identity is required.')
   const deviceName = typeof navigator !== 'undefined' ? navigator.userAgent : null
   const start = deps.startLessonSession || startLessonSession
-  const create = () => {
-    assertCurrent()
-    return start(learnerId, lessonKey, browserSessionId, deviceName, null, null, authorization.occurrenceId, instructionalTeacher)
-  }
-  let result
-  try { result = await create() }
-  catch (error) {
-    // The longer planning window can outlive the proof cookie, or the cookie
-    // may be replaced by another lesson. A denied start made no writes.
-    if (!beforeStart || error?.code !== 'SYLLABUS_EXECUTION_DENIED') throw error
-    assertCurrent()
-    authorization = await requestAuthorization()
-    result = await create()
-  }
+  let result = await startWithRefreshedExecutionProof({
+    occurrenceId: authorization.occurrenceId, refreshAuthorization: requestAuthorization, stillCurrent,
+    start: refreshedId => start(learnerId, lessonKey, browserSessionId, deviceName, null, null, refreshedId, instructionalTeacher),
+  })
   if (result?.conflict) {
     assertCurrent()
     const takeoverPin = await requestPin?.({ message: 'This lesson is active on another device. Enter the Facilitator PIN to continue here.' })

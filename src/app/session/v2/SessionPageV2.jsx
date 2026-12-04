@@ -22,7 +22,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import jsPDF from 'jspdf';
 import { getSupabaseClient } from '@/app/lib/supabaseClient';
 import { beginLessonOpeningTelemetry } from '@/app/lib/lessonOpeningTelemetry.js'
-import { getProtectedBrowserSessionId } from '@/app/lib/syllabus/executionClient';
+import { authorizeProtectedOccurrence, getProtectedBrowserSessionId, startWithRefreshedExecutionProof } from '@/app/lib/syllabus/executionClient';
 import { getLearner } from '@/app/facilitator/learners/clientApi';
 import { subscribeLearnerSettingsPatches } from '@/app/lib/learnerSettingsBus';
 import { applyGoldenKeyToLesson, finalizeGoldenKeyForSession } from '@/app/lib/goldenKeyClient';
@@ -7972,6 +7972,47 @@ function SessionPageV2Inner() {
     presentBaselineItem,
   ]);
   
+  const resetOwnedSavedAttempt = async () => {
+    const service = snapshotServiceRef.current;
+    if (service) {
+      const result = await service.deleteSnapshot({ confirmExecutionOwner: subjectParam !== 'demo' });
+      if (!result?.ok) throw new Error('I could not clear the checkpoint. Your saved progress was kept; please try Start Over again.');
+    }
+    try { audioEngineRef.current?.stop(); } catch {}
+    resumePhaseRef.current = null;
+    setResumePhase(null);
+    resetTranscriptState();
+    try { timerServiceRef.current?.reset?.(); } catch {}
+    const freshReward = createWorkTimerReward(learnerProfileRef.current || {}, 'sonoma');
+    sonomaWorkRewardRef.current = freshReward;
+    setSonomaWorkReward(freshReward);
+    setSonomaStallOverrideOpen(false);
+    setCurrentTimerMode({ discussion: null, comprehension: null, exercise: null, worksheet: null, test: null });
+    setTimerRefreshKey(k => k + 1);
+    baselinePlanRef.current = null;
+    baselineResponsesRef.current = [];
+    setBaselinePlan(null);
+    setBaselineIndex(0);
+    setBaselineAnswer('');
+    setBaselineMessage('');
+    setBaselineState('idle');
+    retentionPlanRef.current = null;
+    retentionEligibilityRef.current = null;
+    retentionResponsesRef.current = [];
+    setRetentionPlan(null);
+    setRetentionIndex(0);
+    setRetentionAnswer('');
+    setRetentionMessage('');
+    setRetentionState('idle');
+    masteryEligibilityRef.current = null;
+    masteryAssistanceByExposureRef.current = new Map();
+    masteryPriorNeedsRecoveryRef.current = false;
+    masteryUsedIdentityKeysRef.current = new Set();
+    setCurrentPhase('idle');
+    setDiscussionState('idle');
+    autoStartedLessonRef.current = `${learnerProfile?.id || 'demo'}:${lessonKey}:${authorizedOccurrenceId || ''}`;
+  };
+
   const startSession = async (options = {}) => {
     // Stop pre-Begin conflict watch — tracking takes over from here
     if (preBeginConflictIntervalRef.current) {
@@ -8027,11 +8068,18 @@ function SessionPageV2Inner() {
     const trackingLessonId = goldenKeyLessonKey || lessonKey || null;
     if (trackingLearnerId && trackingLearnerId !== 'demo' && trackingLessonId && browserSessionId) {
       const deviceName = typeof navigator !== 'undefined' ? navigator.userAgent : 'Unknown';
-      const sessionResult = await requireProtectedSessionCreation(() => withTimeout(
-        startTrackedSession(browserSessionId, deviceName, null, null, authorizedOccurrenceId, 'sonoma'),
-        12000,
-        'Secure lesson start'
-      ));
+      const sessionResult = await requireProtectedSessionCreation(() => startWithRefreshedExecutionProof({
+        occurrenceId: authorizedOccurrenceId,
+        start: (authorizedId) => withTimeout(
+          startTrackedSession(browserSessionId, deviceName, null, null, authorizedId, 'sonoma'),
+          12000, 'Secure lesson start'
+        ),
+        refreshAuthorization: () => authorizeProtectedOccurrence({
+          learnerId: trackingLearnerId, lessonKey: trackingLessonId,
+          occurrenceId: occurrenceIdParam || authorizedOccurrenceId, instructionalTeacher: 'sonoma',
+          requestPin: requestFacilitatorPinException,
+        }),
+      }));
       if (sessionResult?.conflict) {
         setConflictingSession(sessionResult.existingSession);
         setShowTakeoverDialog(true);
@@ -8065,7 +8113,10 @@ function SessionPageV2Inner() {
       }
     }
 
-    if (options?.ignoreResume) {
+    if (options?.restartSavedAttempt) {
+      if (subjectParam !== 'demo' && !trackedSessionIdForEvidence) throw new Error('Your saved progress was kept. The lesson needs to reconnect before it can restart.');
+      await resetOwnedSavedAttempt();
+    } else if (options?.ignoreResume) {
       resetTranscriptState();
     }
 
@@ -10605,45 +10656,7 @@ function SessionPageV2Inner() {
                           if (startOverInProgressRef.current) return;
                           startOverInProgressRef.current = true;
                           try {
-                            // Stop any in-progress audio/video first so the engine is in a
-                            // clean state before the session restarts.
-                            try { audioEngineRef.current?.stop(); } catch {}
-                            try { await snapshotServiceRef.current?.deleteSnapshot?.(); } catch {}
-                            resumePhaseRef.current = null;
-                            setResumePhase(null);
-                            resetTranscriptState();
-                            try { timerServiceRef.current?.reset?.(); } catch {}
-                            const freshReward = createWorkTimerReward(learnerProfileRef.current || {}, 'sonoma');
-                            sonomaWorkRewardRef.current = freshReward;
-                            setSonomaWorkReward(freshReward);
-                            setSonomaStallOverrideOpen(false);
-                            setCurrentTimerMode({ discussion: null, comprehension: null, exercise: null, worksheet: null, test: null });
-                            setTimerRefreshKey(k => k + 1);
-                            baselinePlanRef.current = null;
-                            baselineResponsesRef.current = [];
-                            setBaselinePlan(null);
-                            setBaselineIndex(0);
-                            setBaselineAnswer('');
-                            setBaselineMessage('');
-                            setBaselineState('idle');
-                            retentionPlanRef.current = null;
-                            retentionEligibilityRef.current = null;
-                            retentionResponsesRef.current = [];
-                            setRetentionPlan(null);
-                            setRetentionIndex(0);
-                            setRetentionAnswer('');
-                            setRetentionMessage('');
-                            setRetentionState('idle');
-                            masteryEligibilityRef.current = null;
-                            masteryAssistanceByExposureRef.current = new Map();
-                            masteryPriorNeedsRecoveryRef.current = false;
-                            masteryUsedIdentityKeysRef.current = new Set();
-                            // Restart immediately after the educator chooses Start Over.
-                            // Both the saved checkpoint and all baseline state were reset above.
-                            setCurrentPhase('idle');
-                            setDiscussionState('idle');
-                            autoStartedLessonRef.current = `${learnerProfile?.id || 'demo'}:${lessonKey}:${authorizedOccurrenceId || ''}`;
-                            await handleStartSessionClick({ ignoreResume: true });
+                            await handleStartSessionClick({ ignoreResume: true, restartSavedAttempt: true });
                           } finally {
                             startOverInProgressRef.current = false;
                           }

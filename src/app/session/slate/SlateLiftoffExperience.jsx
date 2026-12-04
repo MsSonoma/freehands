@@ -1405,10 +1405,10 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
         if (resumeDecision === 'restart') {
           // Only the protected owner may discard this lesson's saved progress.
           // Keep the recovered copy locally if execution ownership changes mid-delete.
-          await snapshotService.deleteSnapshot()
-          if (snapshotService.writesFenced) {
+          const cleared = await snapshotService.deleteSnapshot({ confirmExecutionOwner: true })
+          if (!cleared?.ok || snapshotService.writesFenced) {
             if (resumeSnapshot) snapshotService.adoptTransferredSnapshot(resumeSnapshot)
-            throw new Error('The lesson moved to another session. Its saved progress was not restarted.')
+            throw new Error('The checkpoint could not be cleared. Its saved progress was kept.')
           }
           resumeSnapshot = null
         }

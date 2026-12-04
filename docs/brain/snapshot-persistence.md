@@ -88,11 +88,9 @@ On session load:
 - Timer state restored via `timerServiceRef.current.restoreState(snapshot.timerState)`
 
 **Start Over button:**
-- Confirms with user (cannot be reversed)
-- Calls `snapshotServiceRef.current.deleteSnapshot()` to clear localStorage and database
-- Calls `timerServiceRef.current.reset()` to clear timer Maps and remove all `session_timer_state:{lessonKey}:*` keys
-- Clears `resumePhase` state **and** `resumePhaseRef` to null (prevents stale closure values)
-- Calls `startSession({ ignoreResume: true })` which forces a fresh start from discussion/teaching (no resume)
+- Reacquire the exact protected execution before discarding saved state. A stale signed proof can be refreshed once; a real ownership conflict remains separate.
+- For signed-in Sonoma and Slate, confirm the owner-fenced server checkpoint deletion before clearing browser or in-memory state. If the operation fails, keep the checkpoint and resume state.
+- Webb also keeps the browser save until protected start succeeds. Then clear the checkpoint and run the existing fresh-lesson reset. No new mastery dataset is created by proof renewal.
 
 **Resume phase source of truth:** `startSession` reads `resumePhaseRef.current` so it always uses the latest loaded snapshot. Call sites that should never resume (Start Over, PlayTimeExpired overlay auto-start) pass `{ ignoreResume: true }` so they cannot jump to a saved phase accidentally. Resume normalization now derives the furthest saved phase from `currentPhase`, `completedPhases`, and `phaseData` keys, preferring the latest valid phase order (discussion → teaching → comprehension → exercise → worksheet → test → closing). Aliases `grading`/`congrats` map to `test`, and `complete` maps to `closing` before ranking.
 

@@ -991,7 +991,7 @@ test('session boundary uses server authorization and does not accept cached faci
   assert.match(startRoute, /SYLLABUS_EXECUTION_DENIED/)
   assert.match(startRoute, /lessonKey,\s+occurrenceId,\s+instructionalTeacher,\s+today: proof\.today/)
   assert.doesNotMatch(startRoute, /occurrenceId:\s*proof\.occurrenceId/)
-  assert.match(session, /startTrackedSession\(browserSessionId, deviceName, null, null, authorizedOccurrenceId, 'sonoma'\)/)
+  assert.match(session, /startWithRefreshedExecutionProof\(\{\s*occurrenceId: authorizedOccurrenceId,[\s\S]*?startTrackedSession\(browserSessionId, deviceName, null, null, authorizedId, 'sonoma'\)/)
   assert.match(session, /fetch\('\/api\/syllabus\/execution\/takeover'/)
   assert.match(session, /startTrackedSession\([\s\S]{0,500}true,[\s\S]{0,500}expectedConflict\.id/)
   assert.match(startRoute, /start_lesson_session_transactional/)

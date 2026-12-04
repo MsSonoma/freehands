@@ -542,6 +542,7 @@
   "snapshot-persistence": {
     "file": "snapshot-persistence.md",
     "systems": [
+      "checkpoint-safe restart after proof renewal",
       "snapshot saves",
       "localStorage",
       "database persistence",
@@ -558,7 +559,7 @@
       "transcript persistence",
       "caption panel"
     ],
-    "last_updated": "2026-08-29T18:17:47Z",
+    "last_updated": "2026-12-04T02:32:04Z",
     "status": "canonical"
   },
   "timer-system": {
@@ -667,6 +668,7 @@
   "session-takeover": {
     "file": "session-takeover.md",
     "systems": [
+      "checkpoint-safe restart after proof renewal",
       "session ownership",
       "device conflict detection",
       "PIN-validated takeover",
@@ -692,7 +694,7 @@
       "immutable canonical session teacher",
       "teacher-source completion binding"
     ],
-    "last_updated": "2026-08-29T18:17:47Z",
+    "last_updated": "2026-12-04T02:32:04Z",
     "status": "canonical"
   },
   "MentorInterceptor": {

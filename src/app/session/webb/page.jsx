@@ -882,10 +882,8 @@ function WebbPageInner() {
   }
 
   function handleRestartFromPrompt() {
-    const key = snapKey(selectedLesson)
-    try { if (key) localStorage.removeItem(key) } catch {}
     setOfferResume(false)
-    // Start a fresh session for the already-selected lesson
+    // Keep the stored work until the protected start confirms ownership.
     selectLesson(selectedLesson, true)
   }
 
@@ -2750,6 +2748,7 @@ function WebbPageInner() {
         },
       })
       if (run !== runGenerationRef.current) return
+      if (forceNew) { try { const key = snapKey(lesson); if (key) localStorage.removeItem(key) } catch {} }
       canonicalSessionRef.current = { id: tracked.id, learnerId: routeLearnerId || learnerId, lessonKey, occurrenceId: tracked.occurrenceId }
       const browserSessionId = getProtectedBrowserSessionId()
       adoptWebbTrackedSession(tracked.id, browserSessionId, {

@@ -426,8 +426,16 @@ export class SnapshotService {
   }
   
   // Public API: Delete snapshot (session complete or restart)
-  async deleteSnapshot() {
-    // Always clear local snapshot first (this is what loads on refresh).
+  async deleteSnapshot({ confirmExecutionOwner = false } = {}) {
+    // Start Over is not completion cleanup. Do not discard the local copy
+    // unless the protected owner successfully cleared the server checkpoint.
+    if (confirmExecutionOwner && this.#writesFenced) return { ok: false, ownershipLost: true };
+    if (confirmExecutionOwner) {
+      if (!this.#supabaseClient || !this.#executionSessionId || !this.#executionBrowserSessionId) return { ok: false };
+      const cleared = await this.#deleteSnapshotFromServer();
+      if (!cleared?.ok) return cleared || { ok: false };
+    }
+    // This is the copy used first on refresh.
     this.#deleteFromLocalStorage();
 
     // Clear common legacy/variant keys too.
@@ -443,12 +451,13 @@ export class SnapshotService {
       }
     }
 
-    // Best-effort server delete.
-    if (this.#supabaseClient && !this.#forceLocalStorage) {
+    // Keep best-effort semantics for existing completion cleanup callers.
+    if (!confirmExecutionOwner && this.#supabaseClient && !this.#forceLocalStorage) {
       await this.#deleteSnapshotFromServer();
     }
 
     this.#snapshot = null;
+    return { ok: true };
   }
   
   // Bind durable snapshot writes to the concrete protected lesson execution.
