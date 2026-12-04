@@ -1,5 +1,9 @@
 # Lesson Assessment Architecture
 
+## Sonoma speech requests
+
+Foreground playback and speculative prefetch share one exact-text in-flight synthesis and a ten-item browser memory cache. Keep casing because it can change how acronyms are pronounced. Only two speculative requests may run at once; immediate playback skips that limit. A speculative failure adds no retry or warm-up calls, and later playback may retry. No server audio cache or durable retention.
+
 ## Initial lesson loading
 
 Webb opens the exact Syllabus lesson before any unused library or history download; a legacy launch without a lesson URL keeps its old resume lookup. Slate reads the exact lesson and restores its snapshot concurrently. Sonoma can download bundled public lesson content while authorization runs, but displays it only after authorization and never speculatively fetches private content. Ownership, PIN and resume checks, evidence requirements, objectives, AI opening, and timer rules remain unchanged.

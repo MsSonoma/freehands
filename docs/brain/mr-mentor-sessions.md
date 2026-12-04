@@ -116,7 +116,7 @@ Called when user clicks "New Conversation". Deactivates session, returns `{ succ
 **Conflict detection:**
 
 - Realtime subscription listens to `mentor_sessions` updates for fast takeover detection.
-- Heartbeat polling runs as a backup (`GET /api/mentor-session?sessionId={id}` every ~3 seconds).
+- The serialized fallback checks `GET /api/mentor-session?view=status&sessionId={id}` about three seconds after the preceding response. The authenticated status view checks exact tab/device identity and renews the lease through the existing RPC, but does not load conversation data or sweep expired leases. Lease acquisition and the full recovery view still handle stale-row cleanup.
 - If an active session exists and `isOwner` is false:
   - Clear the persisted session id
   - Reset local conversation state

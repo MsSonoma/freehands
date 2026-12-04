@@ -291,10 +291,7 @@ export class TeachingController {
     // prefetchAll() is called synchronously in startSession before the orchestrator runs,
     // so #conceptGptPromise is guaranteed to be set before startTeachingPhase fires.
 
-    // 0. Warm-up ping — wakes the Vercel function at no token cost
-    fetch('/api/sonoma', { method: 'GET' }).catch(() => {});
-
-    // 1. Concept - fire immediately; warm-up ping runs concurrently
+    // 1. Concept: start immediately, without a separate health request.
     this.#conceptGptPromise = this.#fetchConceptFromGPT()
       .then(sentences => {
         sentences.slice(0, 3).forEach(s => ttsCache.prefetch(s));
@@ -364,11 +361,6 @@ export class TeachingController {
         return text;
       });
 
-    // Prefetch transition TTS phrases
-    ttsCache.prefetch("First let's go over some definitions.");
-    ttsCache.prefetch("Now let me teach you more about this.");
-    ttsCache.prefetch("Now let's see this in action.");
-    ttsCache.prefetch("Do you have any questions?");
   }
   
   // Public API: Event subscription

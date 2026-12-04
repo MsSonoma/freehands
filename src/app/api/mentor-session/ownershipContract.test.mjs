@@ -70,3 +70,13 @@ test('legacy Mentor chronograph bridge forwards exact execution identity for own
   assert.match(chronograph, /legacyUrl\.searchParams\.set\('sessionId', sessionId\)/)
   assert.match(chronograph, /body: JSON\.stringify\(\{[\s\S]*subjectKey,\s*sessionId,/)
 })
+test('routine Mentor status probes keep ownership checks but do not hydrate conversations', () => {
+  assert.match(client, /view: 'status', sessionId: sessionId/)
+  assert.match(client, /timer = setTimeout\(checkSessionStatus, 3000\)/)
+  const get = route.slice(route.indexOf('export async function GET'), route.indexOf('export async function POST'))
+  assert.match(get, /if \(!statusOnly\) await cleanupStaleSessions/)
+  assert.match(get, /if \(statusOnly\) sessionQuery = sessionQuery\.gte\('last_activity_at'/)
+  assert.ok(get.indexOf('activeSession.device_id === deviceId') < get.indexOf('if (statusOnly) return'))
+  assert.ok(get.indexOf('heartbeat_mentor_session') < get.indexOf('if (statusOnly) return'))
+  assert.ok(get.indexOf('if (statusOnly) return') < get.indexOf('await loadConversation'))
+})

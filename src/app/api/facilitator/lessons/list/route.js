@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createLessonMetadataCache } from './metadataCache.mjs'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -6,6 +7,7 @@ export const runtime = 'nodejs'
 const MAX_PAGE_SIZE = 100
 const DEFAULT_PAGE_SIZE = 40
 const DOWNLOAD_CONCURRENCY = 6
+const cachedSummary = createLessonMetadataCache()
 
 async function getSupabaseAdmin(){
   try {
@@ -119,7 +121,8 @@ export async function GET(request){
     const total = eligibleFiles.length
     const selectedFiles = paged ? eligibleFiles.slice(offset, offset + limit) : eligibleFiles
 
-    const loaded = await mapWithConcurrency(selectedFiles, DOWNLOAD_CONCURRENCY, async (fileObj) => {
+    const loaded = await mapWithConcurrency(selectedFiles, DOWNLOAD_CONCURRENCY, (fileObj) => cachedSummary(userId, fileObj, async () => {
+      let timer
       try {
         const oneStartedAt = Date.now()
         const filePath = `facilitator-lessons/${userId}/${fileObj.name}`
@@ -127,7 +130,7 @@ export async function GET(request){
           .from('lessons')
           .download(filePath)
         const timeoutPromise = new Promise((_, reject) => {
-          setTimeout(() => reject(new Error('Lesson download timed out')), 15000)
+          timer = setTimeout(() => reject(new Error('Lesson download timed out')), 15000)
         })
         const { data: fileData, error: downloadError } = await Promise.race([downloadPromise, timeoutPromise])
 
@@ -143,7 +146,7 @@ export async function GET(request){
         }
 
         const raw = await fileData.text()
-        const js = JSON.parse(raw)
+        const js = JSON.parse(raw.replace(/^\uFEFF/, ''))
         const subject = (js.subject || '').toString().toLowerCase()
         return {
           file: fileObj.name,
@@ -165,8 +168,10 @@ export async function GET(request){
           })
         }
         return null
+      } finally {
+        clearTimeout(timer)
       }
-    })
+    }))
 
     const lessons = loaded.filter(Boolean)
 

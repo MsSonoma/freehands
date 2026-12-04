@@ -1,5 +1,15 @@
 # API Routes
 
+## Request efficiency review
+
+The December 2026 static pass enumerated 138 route handlers and scanned app code for fetch, database, storage, auth, and polling sites. The inventory covers learner and facilitator flows, all teachers, Mentor, media, evidence, billing, portfolio, and administration; static matches are not network measurements. Current contracts:
+
+- Billing summary authenticates and resolves the customer first, then reads subscriptions, payment method, and invoices in parallel. Repeated product fallback reads are deduplicated within that request only; no shared billing cache.
+- Lesson history keeps exact removals authoritative, reads the bounded session and event queries together, and looks up legacy medal aliases only when a returned lesson ID has no subject.
+- The facilitator catalog always authenticates and requests a fresh owner-scoped Storage listing. It reuses summary metadata only for the same owner and object version, with a bounded one-minute cache and one in-flight download per version. No lesson bodies or execution permissions are cached here.
+- Do not coalesce AI judgments, Stripe mutations, quota reservations, session starts, or evidence writes unless the underlying operation already has idempotency. Keep tenant and learner boundaries explicit. Local UI clocks are not network polling.
+- Next measurement priorities: signed-in click-to-content and first spoken turn by teacher, database time in history and catalog, and AI output time versus TTS. Syllabus streaming and media approval/ownership freshness must not be traded for unverified caching.
+
 ## Initial instructional lesson read
 
 GET /api/learner/instructional-lesson returns one exact lesson file after validating the signed-in facilitator and learner ownership. It is private and not cacheable. It does not create an execution, grant lesson access exceptions, or bypass teacher and occurrence checks. Slate Liftoff and Webb direct Syllabus launches use it instead of broad lesson listings. /api/syllabus/execution still composes canonical occurrences (including reconciliation and removals), but skips display-only source reads and reports authentication and occurrence decision times via Server-Timing.

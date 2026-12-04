@@ -232,6 +232,7 @@
   "mr-mentor-sessions": {
     "file": "mr-mentor-sessions.md",
     "systems": [
+      "lightweight Mentor status heartbeat",
       "single-device session enforcement",
       "session takeover with PIN",
       "mentor_sessions table",
@@ -241,12 +242,15 @@
       "SessionTakeoverDialog component",
       "automatic stale session cleanup"
     ],
-    "last_updated": "2026-02-05T00:23:41Z",
+    "last_updated": "2026-12-04T01:54:45Z",
     "status": "canonical"
   },
   "api-routes": {
     "file": "api-routes.md",
     "systems": [
+      "owner-scoped versioned catalog metadata",
+      "parallel billing summary",
+      "sparse history alias reads",
       "owner-scoped instructional lesson file",
       "/api/learner/instructional-lesson",
       "/api/sonoma",
@@ -283,7 +287,7 @@
       "/api/visual-aids",
       "/api/content-safety"
     ],
-    "last_updated": "2026-12-04T01:41:16Z",
+    "last_updated": "2026-12-04T01:54:45Z",
     "status": "canonical"
   },
   "mastery-evidence": {
@@ -630,6 +634,8 @@
   "lesson-assessment-architecture": {
     "file": "lesson-assessment-architecture.md",
     "systems": [
+      "shared Sonoma speech requests",
+      "bounded audio speculation",
       "parallel lesson startup",
       "exact lesson launch",
       "buildQAPool",
@@ -649,7 +655,7 @@
       "saved-answer retry",
       "ungraded evaluator outage"
     ],
-    "last_updated": "2026-12-04T01:41:16Z",
+    "last_updated": "2026-12-04T01:54:45Z",
     "status": "canonical"
   },
   "session-takeover": {

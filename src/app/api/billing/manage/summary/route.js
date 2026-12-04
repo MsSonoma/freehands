@@ -67,13 +67,12 @@ export async function GET(req) {
     const { customerId, plan_tier } = await getOrCreateCustomer(user);
     const stripe = getStripe();
 
-    // Get latest subscription and expand price (not product) to stay within expand limits
-    const subs = await stripe.subscriptions.list({
-      customer: customerId,
-      status: 'all',
-      limit: 3,
-      expand: ['data.items.data.price']
-    });
+    // These three authenticated reads share a customer, not a dependency.
+    const [subs, customer, invs] = await Promise.all([
+      stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 3, expand: ['data.items.data.price'] }),
+      stripe.customers.retrieve(customerId, { expand: ['invoice_settings.default_payment_method'] }),
+      stripe.invoices.list({ customer: customerId, limit: 6 }),
+    ]);
     // Choose best subscription by status priority, then recency
     const allSubs = subs?.data || [];
     const priority = { active: 0, trialing: 1, past_due: 2, unpaid: 3, incomplete: 4 };
@@ -90,6 +89,7 @@ export async function GET(req) {
     const items = sub?.items?.data || [];
     const planRank = { standard: 1, pro: 2 };
     let best = { tier: null, rank: -1, priceId: null };
+    const products = new Map();
     for (const it of items) {
       const price = it?.price || null;
       if (!price) continue;
@@ -111,9 +111,8 @@ export async function GET(req) {
         if (typeof price?.product === 'object' && price.product) {
           productObj = price.product;
         } else if (typeof price?.product === 'string') {
-          try {
-            productObj = await stripe.products.retrieve(price.product);
-          } catch {}
+          if (!products.has(price.product)) products.set(price.product, stripe.products.retrieve(price.product).catch(() => null));
+          productObj = await products.get(price.product);
         }
   const metaTier = productObj?.metadata?.tier?.toString?.();
   if (metaTier) tier = canonTier(metaTier);
@@ -148,7 +147,6 @@ export async function GET(req) {
     }
 
     // Get default payment method from customer.invoice_settings
-    const customer = await stripe.customers.retrieve(customerId, { expand: ['invoice_settings.default_payment_method'] });
     const dpm = customer?.invoice_settings?.default_payment_method;
     const pm = dpm && typeof dpm === 'object' ? dpm : null;
     const paymentMethod = pm ? {
@@ -160,7 +158,6 @@ export async function GET(req) {
     } : null;
 
     // Optional: recent invoices
-    const invs = await stripe.invoices.list({ customer: customerId, limit: 6 });
     const invoices = (invs?.data || []).map(inv => ({
       id: inv.id,
       created: inv.created,

@@ -1,208 +1,95 @@
-/**
- * TTS Cache - Prefetch and cache TTS audio for smoother playback
- * 
- * Implements LRU cache with background prefetching to eliminate
- * waiting time between questions/sentences.
- */
+const MAX_CACHE_SIZE = 10
+const MAX_PREFETCHES = 2
 
-const MAX_CACHE_SIZE = 10;
-
-class TTSCache {
-  constructor() {
-    this.cache = new Map(); // text -> { audio: base64, timestamp: number }
-    this.pendingFetches = new Map(); // text -> AbortController
+// A short, browser-local cache for Sonoma's one synthesis voice. No shared
+// server cache, persistence, text logging, or retries for speculative audio.
+export class TTSCache {
+  constructor({ fetchImpl = (...args) => fetch(...args), timeoutMs = 12000 } = {}) {
+    this.fetchImpl = fetchImpl
+    this.timeoutMs = timeoutMs
+    this.cache = new Map()
+    this.pending = new Map()
   }
 
-  /**
-   * Get cached TTS audio if available
-   * @param {string} text - Text to retrieve
-   * @returns {string|null} Base64 audio or null if not cached
-   */
+  normalizeText(text) { return String(text || '').trim() }
+
   get(text) {
-    if (!text) return null;
-    const normalized = this.normalizeText(text);
-    const entry = this.cache.get(normalized);
-    if (entry) {
-      // Update timestamp for LRU
-      entry.timestamp = Date.now();
-      return entry.audio;
-    }
-    return null;
+    const key = this.normalizeText(text)
+    const audio = this.cache.get(key)
+    if (!audio) return null
+    this.cache.delete(key)
+    this.cache.set(key, audio)
+    return audio
   }
 
-  /**
-   * Store TTS audio in cache
-   * @param {string} text - Text key
-   * @param {string} audio - Base64 audio data
-   */
   set(text, audio) {
-    if (!text || !audio) return;
-    const normalized = this.normalizeText(text);
-    
-    // Evict oldest if cache is full
-    if (this.cache.size >= MAX_CACHE_SIZE) {
-      this.evictOldest();
-    }
-    
-    this.cache.set(normalized, {
-      audio,
-      timestamp: Date.now()
-    });
+    const key = this.normalizeText(text)
+    if (!key || !audio) return
+    this.cache.delete(key)
+    this.cache.set(key, audio)
+    while (this.cache.size > MAX_CACHE_SIZE) this.cache.delete(this.cache.keys().next().value)
   }
 
-  /**
-   * Prefetch TTS audio in background
-   * @param {string} text - Text to prefetch
-   * @param {function} onComplete - Optional callback with (error, audio)
-   */
-  async prefetch(text, onComplete = null) {
-    if (!text) return;
-    const normalized = this.normalizeText(text);
-    
-    // Skip if already cached or being fetched
-    if (this.cache.has(normalized)) {
-      console.log('[TTS PREFETCH SKIP - CACHED]', text.substring(0, 50));
-      return;
+  load(text, { prefetch = false } = {}) {
+    const key = this.normalizeText(text)
+    if (!key) return Promise.resolve(null)
+    const cached = this.get(key)
+    if (cached) return Promise.resolve(cached)
+    const inFlight = this.pending.get(key)
+    if (inFlight) {
+      if (!prefetch) inFlight.foreground = true
+      return inFlight.promise
     }
-    if (this.pendingFetches.has(normalized)) {
-      console.log('[TTS PREFETCH SKIP - PENDING]', text.substring(0, 50));
-      return;
+    if (prefetch && [...this.pending.values()].filter(entry => entry.speculative).length >= MAX_PREFETCHES) {
+      return Promise.resolve(null)
     }
 
-    console.log('[TTS PREFETCH START]', text.substring(0, 50));
-
-    // Create AbortController for this fetch
-    const controller = new AbortController();
-    this.pendingFetches.set(normalized, controller);
-
-    try {
-      const response = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-        signal: controller.signal
-      });
-
-      if (!response.ok) {
-        // Retry once on failure
-        await fetch('/api/tts', { method: 'GET', headers: { 'Accept': 'application/json' } }).catch(() => {});
-        const retryResponse = await fetch('/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text }),
-          signal: controller.signal
-        });
-        
-        if (retryResponse.ok) {
-          const data = await retryResponse.json();
-          const audio = this.extractAudio(data);
-          if (audio) {
-            this.set(text, audio);
-            if (onComplete) onComplete(null, audio);
-          }
-        }
-      } else {
-        const data = await response.json();
-        const audio = this.extractAudio(data);
-        if (audio) {
-          console.log('[TTS PREFETCH SUCCESS]', text.substring(0, 50));
-          this.set(text, audio);
-          if (onComplete) onComplete(null, audio);
-        } else {
-          console.log('[TTS PREFETCH FAIL - NO AUDIO]', text.substring(0, 50));
-        }
+    const controller = new AbortController()
+    const entry = { controller, speculative: prefetch, foreground: !prefetch, promise: null }
+    entry.promise = Promise.resolve().then(async () => {
+      const timeout = setTimeout(() => controller.abort(), this.timeoutMs)
+      try {
+        const response = await this.fetchImpl('/api/tts', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: key }), signal: controller.signal,
+        })
+        if (!response.ok) return null
+        const data = await response.json()
+        const audio = typeof data?.audio === 'string' ? data.audio : null
+        if (audio && !controller.signal.aborted && this.pending.get(key) === entry) this.set(key, audio)
+        return controller.signal.aborted ? null : audio
+      } catch {
+        return null
+      } finally {
+        clearTimeout(timeout)
+        if (this.pending.get(key) === entry) this.pending.delete(key)
       }
-    } catch (err) {
-      if (err.name !== 'AbortError') {
-        console.log('[TTS PREFETCH ERROR]', text.substring(0, 50), err.message);
-        // Silent failure for prefetch
-        if (onComplete) onComplete(err, null);
-      }
-    } finally {
-      this.pendingFetches.delete(normalized);
-    }
+    })
+    this.pending.set(key, entry)
+    return entry.promise
   }
 
-  /**
-   * Cancel a pending prefetch
-   * @param {string} text - Text to cancel
-   */
+  async prefetch(text, onComplete) {
+    const audio = await this.load(text, { prefetch: true })
+    if (audio && onComplete) onComplete(null, audio)
+    return audio
+  }
+
   cancelPrefetch(text) {
-    if (!text) return;
-    const normalized = this.normalizeText(text);
-    const controller = this.pendingFetches.get(normalized);
-    if (controller) {
-      controller.abort();
-      this.pendingFetches.delete(normalized);
-    }
+    const key = this.normalizeText(text)
+    const entry = this.pending.get(key)
+    if (!entry || entry.foreground) return
+    this.pending.delete(key)
+    entry.controller.abort()
   }
 
-  /**
-   * Clear all cached audio and pending fetches
-   */
   clear() {
-    // Cancel all pending fetches
-    for (const controller of this.pendingFetches.values()) {
-      controller.abort();
-    }
-    this.pendingFetches.clear();
-    this.cache.clear();
+    for (const [key] of this.pending) this.cancelPrefetch(key)
+    this.pending.clear()
+    this.cache.clear()
   }
 
-  /**
-   * Evict the oldest entry from cache
-   */
-  evictOldest() {
-    let oldestKey = null;
-    let oldestTime = Infinity;
-    
-    for (const [key, entry] of this.cache.entries()) {
-      if (entry.timestamp < oldestTime) {
-        oldestTime = entry.timestamp;
-        oldestKey = key;
-      }
-    }
-    
-    if (oldestKey) {
-      this.cache.delete(oldestKey);
-    }
-  }
-
-  /**
-   * Normalize text for consistent cache keys
-   * @param {string} text - Text to normalize
-   * @returns {string} Normalized text
-   */
-  normalizeText(text) {
-    return String(text || '').trim().toLowerCase();
-  }
-
-  /**
-   * Extract audio from TTS API response
-   * @param {object} data - API response data
-   * @returns {string} Base64 audio
-   */
-  extractAudio(data) {
-    let b64 = (data && (data.audio || data.audioBase64 || data.audioContent || data.content || data.b64)) || '';
-    if (b64) {
-      // Remove data URL prefix if present
-      b64 = b64.replace(/^data:audio\/[^;]+;base64,/, '');
-    }
-    return b64;
-  }
-
-  /**
-   * Get cache statistics
-   * @returns {object} Stats
-   */
-  getStats() {
-    return {
-      size: this.cache.size,
-      pending: this.pendingFetches.size,
-      maxSize: MAX_CACHE_SIZE
-    };
-  }
+  getStats() { return { size: this.cache.size, pending: this.pending.size, maxSize: MAX_CACHE_SIZE } }
 }
 
-// Export singleton instance
-export const ttsCache = new TTSCache();
+export const ttsCache = new TTSCache()

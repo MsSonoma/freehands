@@ -58,7 +58,7 @@ function buildDeviceCookieHeader(deviceId) {
 }
 
 function jsonWithDeviceCookie({ body, status = 200, deviceCookieHeader }) {
-  const headers = deviceCookieHeader ? { 'Set-Cookie': deviceCookieHeader } : undefined
+  const headers = { 'Cache-Control': 'private, no-store', ...(deviceCookieHeader ? { 'Set-Cookie': deviceCookieHeader } : {}) }
   return Response.json(body, { status, headers })
 }
 
@@ -214,20 +214,21 @@ export async function GET(request) {
     const auth = await authenticate(request, deviceCookieHeader)
     if (auth.response) return auth.response
 
-    await cleanupStaleSessions({ facilitatorId: auth.user.id })
-
     const { searchParams } = new URL(request.url)
+    const statusOnly = searchParams.get('view') === 'status'
+    // Routine probes exclude expired leases in the read. Full recovery and
+    // transactional acquisition still perform stale-row cleanup.
+    if (!statusOnly) await cleanupStaleSessions({ facilitatorId: auth.user.id })
     const sessionId = String(searchParams.get('sessionId') || '').trim()
     const conversationId = String(searchParams.get('conversationId') || '').trim()
     const subjectKey = String(searchParams.get('subjectKey') || 'facilitator').trim() || 'facilitator'
 
-    const { data: sessions, error } = await supabase
-      .from('mentor_sessions')
-      .select('*')
+    let sessionQuery = supabase.from('mentor_sessions')
+      .select(statusOnly ? 'id, session_id, device_id, device_name, last_activity_at, created_at' : '*')
       .eq('facilitator_id', auth.user.id)
       .eq('is_active', true)
-      .order('created_at', { ascending: false })
-      .limit(1)
+    if (statusOnly) sessionQuery = sessionQuery.gte('last_activity_at', new Date(Date.now() - SESSION_TIMEOUT_MS).toISOString())
+    const { data: sessions, error } = await sessionQuery.order('created_at', { ascending: false }).limit(1)
     if (error) return jsonWithDeviceCookie({ body: { error: 'Database error' }, status: 500, deviceCookieHeader })
 
     const activeSession = sessions?.[0] || null
@@ -247,6 +248,10 @@ export async function GET(request) {
       if (!heartbeat?.active) return ownershipFailureResponse(heartbeat, deviceCookieHeader)
       ownerSession = heartbeat.session || activeSession
     }
+    if (statusOnly) return jsonWithDeviceCookie({
+      body: { session: publicConflict(ownerSession), status: isOwner ? 'active' : 'taken', isOwner },
+      deviceCookieHeader,
+    })
     const conversation = isOwner ? await loadConversation(auth.user.id, conversationId, subjectKey) : null
     return jsonWithDeviceCookie({
       body: {

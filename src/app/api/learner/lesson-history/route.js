@@ -207,9 +207,44 @@ export async function GET(request, deps = {}) {
       sessionsQuery = sessionsQuery.lt('started_at', toExclusiveIso)
     }
 
-    const { data: sessionRows, error: sessionError } = await sessionsQuery
-      .order('started_at', { ascending: false })
-      .limit(Math.min(5000, limit + removedSessionIds.size))
+    const readEvents = async () => {
+      let events = []
+      try {
+        let eventsQueryBase = () => {
+          let q = supabase
+            .from('lesson_session_events')
+            .select('id, session_id, lesson_id, event_type, occurred_at, metadata')
+            .eq('learner_id', learnerId)
+
+          if (fromIso) q = q.gte('occurred_at', fromIso)
+          if (toExclusiveIso) q = q.lt('occurred_at', toExclusiveIso)
+
+          return q.order('occurred_at', { ascending: false })
+        }
+
+        // Without a window, keep the old behavior (small bounded fetch).
+        if (!fromIso && !toExclusiveIso) {
+          const { data: eventRows, error: eventsError } = await eventsQueryBase().limit(500)
+          if (eventsError) {
+            if (eventsError?.code !== '42P01') {
+              // Silent warning - table may not exist yet
+            }
+          } else if (Array.isArray(eventRows)) {
+            events = eventRows.filter((row) => !removedSessionIds.has(String(row?.session_id)))
+          }
+        } else {
+          const eventRows = await fetchAllRows(eventsQueryBase, { pageSize: 1000, maxRows: 5000 })
+          events = eventRows.filter((row) => !removedSessionIds.has(String(row?.session_id)))
+        }
+      } catch (eventsFetchError) {
+        // Silent warning - events fetch failed
+      }
+      return events
+    }
+    const [{ data: sessionRows, error: sessionError }, events] = await Promise.all([
+      sessionsQuery.order('started_at', { ascending: false }).limit(Math.min(5000, limit + removedSessionIds.size)),
+      readEvents(),
+    ])
 
     if (sessionError) {
       return NextResponse.json({ error: 'Failed to load lesson sessions' }, { status: 500 })
@@ -240,58 +275,28 @@ export async function GET(request, deps = {}) {
         })
       : []
 
-    // Pull medals keys so we can map legacy bare lesson_ids to canonical keys when possible.
+    // Only legacy bare IDs need the medal alias lookup. Canonical keys do
+    // not need the extra query or the historical filename index.
     let medalsLessonKeySet = null
-    try {
-      const { data: medalRows, error: medalsError } = await supabase
-        .from('learner_medals')
-        .select('lesson_key')
-        .eq('learner_id', learnerId)
-        .limit(2000)
-      if (!medalsError && Array.isArray(medalRows)) {
-        medalsLessonKeySet = new Set(medalRows.map((r) => normalizeLessonKey(String(r?.lesson_key || ''))).filter(Boolean))
-      }
-    } catch {
-      medalsLessonKeySet = null
+    const needsLegacyKeyLookup = (row) => {
+      const key = normalizeLessonKey(String(row?.lesson_id || ''))
+      return Boolean(key && !key.includes('/'))
     }
-
+    if (sessions.some(needsLegacyKeyLookup) || events.some(needsLegacyKeyLookup)) {
+      try {
+        const { data: medalRows, error: medalsError } = await supabase
+          .from('learner_medals').select('lesson_key').eq('learner_id', learnerId).limit(2000)
+        if (!medalsError && Array.isArray(medalRows)) {
+          medalsLessonKeySet = new Set(medalRows.map((row) => normalizeLessonKey(String(row?.lesson_key || ''))).filter(Boolean))
+        }
+      } catch { /* Preserve the public-file fallback for historical lesson IDs. */ }
+    }
     // Canonicalize lesson_id values for consistency across Calendar, Completed Lessons, and Awards.
     for (const session of sessions) {
       if (!session) continue
       session.lesson_id = canonicalizeLessonId(session.lesson_id, medalsLessonKeySet)
     }
 
-    let events = []
-    try {
-      let eventsQueryBase = () => {
-        let q = supabase
-          .from('lesson_session_events')
-          .select('id, session_id, lesson_id, event_type, occurred_at, metadata')
-          .eq('learner_id', learnerId)
-
-        if (fromIso) q = q.gte('occurred_at', fromIso)
-        if (toExclusiveIso) q = q.lt('occurred_at', toExclusiveIso)
-
-        return q.order('occurred_at', { ascending: false })
-      }
-
-      // Without a window, keep the old behavior (small bounded fetch).
-      if (!fromIso && !toExclusiveIso) {
-        const { data: eventRows, error: eventsError } = await eventsQueryBase().limit(500)
-        if (eventsError) {
-          if (eventsError?.code !== '42P01') {
-            // Silent warning - table may not exist yet
-          }
-        } else if (Array.isArray(eventRows)) {
-          events = eventRows.filter((row) => !removedSessionIds.has(String(row?.session_id)))
-        }
-      } else {
-        const eventRows = await fetchAllRows(eventsQueryBase, { pageSize: 1000, maxRows: 5000 })
-        events = eventRows.filter((row) => !removedSessionIds.has(String(row?.session_id)))
-      }
-    } catch (eventsFetchError) {
-      // Silent warning - events fetch failed
-    }
 
     const eventsBySession = new Map()
     for (const event of events) {

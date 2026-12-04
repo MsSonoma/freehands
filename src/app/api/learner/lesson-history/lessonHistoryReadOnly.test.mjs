@@ -5,9 +5,11 @@ import { GET } from './route.js'
 
 function createReadOnlySupabase(rowsByTable) {
   const mutations = []
+  const reads = []
   return {
-    mutations,
+    mutations, reads,
     from(table) {
+      reads.push(table)
       const builder = {
         select() { return builder },
         eq() { return builder },
@@ -57,6 +59,7 @@ test('learner-history GET is read-only even for a session that previously looked
   assert.equal(body.sessions[0].session_id, 'browser-session-1')
   assert.equal(body.sessions[0].status, 'in-progress')
   assert.equal(body.events.some((event) => event.event_type === 'incomplete'), false)
+  assert.equal(supabase.reads.includes('learner_medals'), false)
   assert.deepEqual(supabase.mutations, [])
 })
 
@@ -81,4 +84,15 @@ test('a removed lesson instance is omitted from learner history even when its ev
   assert.deepEqual(body.sessions.map((row) => row.id), ['session-visible'])
   assert.deepEqual(body.events.map((row) => row.id), ['e-visible'])
   assert.deepEqual(supabase.mutations, [])
+})
+
+test('history still resolves a legacy bare key through lesson medals', async () => {
+  const supabase = createReadOnlySupabase({
+    lesson_sessions: [{ id: 'one', lesson_id: 'older-unique-file', started_at: '2026-08-27T14:00:00Z' }],
+    learner_medals: [{ lesson_key: 'generated/older-unique-file.json' }],
+  })
+  const response = await GET(new Request('http://localhost/api/learner/lesson-history?learner_id=learner-1'), { supabase })
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).sessions[0].lesson_id, 'generated/older-unique-file.json')
+  assert.equal(supabase.reads.filter(name => name === 'learner_medals').length, 1)
 })

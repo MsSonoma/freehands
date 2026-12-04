@@ -21,10 +21,15 @@ import { detectProductHelp, getProductHelpFeature, getProductHelpScript, product
 
 function fetchWithTimeout(url, options, timeoutMs = 15000) {
   const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
-
-  const nextOptions = { ...options, signal: controller.signal }
-  return fetch(url, nextOptions).finally(() => clearTimeout(timeoutId))
+  const parent = options?.signal
+  const abort = () => controller.abort()
+  if (parent?.aborted) abort()
+  else parent?.addEventListener('abort', abort, { once: true })
+  const timeoutId = setTimeout(abort, timeoutMs)
+  return fetch(url, { ...options, signal: controller.signal }).finally(() => {
+    clearTimeout(timeoutId)
+    parent?.removeEventListener('abort', abort)
+  })
 }
 
 export default function CounselorClient() {
@@ -853,7 +858,7 @@ export default function CounselorClient() {
           // Fetch the active session to show in takeover dialog
           ;(async () => {
             try {
-              const checkRes = await fetch(`/api/mentor-session?subjectKey=${encodeURIComponent(subjectKey)}&sessionId=${encodeURIComponent(mySessionId)}&conversationId=${encodeURIComponent(activeConversationId || '')}`, {
+              const checkRes = await fetch('/api/mentor-session?' + new URLSearchParams({ view: 'status', sessionId: mySessionId }), {
                 headers: { 'Authorization': `Bearer ${accessToken}` }
               })
               if (checkRes.ok) {
@@ -1263,59 +1268,39 @@ export default function CounselorClient() {
     void renameConversation(activeConversationId, title)
   }, [activeConversationId, activeConversationTitle, conversationHistory, renameConversation])
 
-  // Periodic heartbeat to detect if session was taken over (backup to realtime)
+  // Keep the takeover fallback cadence, but do not start another read while
+  // the previous one is still running or download the conversation again.
   useEffect(() => {
     if (!accessToken || !hasAccess || sessionLoading) return
-
+    const controller = new AbortController()
+    let timer = null
     const checkSessionStatus = async () => {
+      const query = new URLSearchParams({ view: 'status', sessionId: sessionId || '' })
       try {
-        const res = await fetch(`/api/mentor-session?subjectKey=${encodeURIComponent(subjectKey)}&sessionId=${encodeURIComponent(sessionId || '')}&conversationId=${encodeURIComponent(activeConversationId || '')}`, {
-          headers: { 'Authorization': `Bearer ${accessToken}` }
-        })
-        
-        if (!res.ok) return
-
+        const res = await fetchWithTimeout('/api/mentor-session?' + query, {
+          headers: { Authorization: 'Bearer ' + accessToken },
+          signal: controller.signal,
+        }, 8000)
+        if (!res.ok || controller.signal.aborted) return
         const data = await res.json()
-        
-        console.log('[Heartbeat] Checking session status:', {
-          mySessionId: sessionId,
-          activeSessionId: data.session?.session_id,
-          isOwner: data.isOwner,
-          sessionStarted,
-          hasSession: !!data.session
-        })
-        
-        // Only show PIN if there's an active session AND we're not the owner
-        // If there's no session at all, don't show PIN - user can start fresh
-        if (data.session && !data.isOwner) {
-          console.log('[Heartbeat] Not owner - showing PIN overlay')
-          
-          initializedSessionIdRef.current = null
-          
-          setConversationHistory([])
-          setDraftSummary('')
-          setCurrentSessionTokens(0)
-          setSessionStarted(false)
-          setSessionLoading(false)
-          
-          // Show takeover dialog with the active session info
-          setConflictingSession(data.session)
-          setShowTakeoverDialog(true)
-        }
-      } catch (err) {
-        console.error('[Heartbeat] Error:', err)
+        if (controller.signal.aborted || !data.session || data.isOwner) return
+        initializedSessionIdRef.current = null
+        setConversationHistory([])
+        setDraftSummary('')
+        setCurrentSessionTokens(0)
+        setSessionStarted(false)
+        setSessionLoading(false)
+        setConflictingSession(data.session)
+        setShowTakeoverDialog(true)
+      } catch (error) {
+        if (!controller.signal.aborted) console.error('[Heartbeat] Session check failed')
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(checkSessionStatus, 3000)
       }
     }
-
-    // Check every 3 seconds - always run to catch ping-pong takeovers
-    const interval = setInterval(checkSessionStatus, 3000)
-    
-    // Run immediately on mount
-    checkSessionStatus()
-    
-    return () => clearInterval(interval)
-  }, [sessionId, accessToken, hasAccess, sessionLoading, sessionStarted, subjectKey, activeConversationId])
-
+    void checkSessionStatus()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [sessionId, accessToken, hasAccess, sessionLoading])
   // Stop polling on unmount
   useEffect(() => {
     return () => {
