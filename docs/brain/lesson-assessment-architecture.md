@@ -1,5 +1,9 @@
 # Lesson Assessment Architecture
 
+## Restart practice versus baseline
+
+A deliberate Start Over or facilitator-created restart still prefers a valid unseen baseline. If prior exposure leaves no eligible fresh items, offer up to two previously seen, non-overlapping questions as visibly unscored practice, with a direct skip to instruction. Do not route their presentation, repeats, answers, or completion into baseline state, assessment snapshots, grading, transcripts, or mastery evidence. The replay does not create or overwrite a baseline result; eligibility still reports prior_exposure. Normal openings and real resumes do not gain this replay, and a partial valid fresh baseline stays scored as before.
+
 ## First spoken line timing
 
 As soon as an authorized Sonoma baseline starts, prepare the lesson overview, objectives, and the first overview speech clip in the background. Use the assessment-isolated lesson, never its baseline answers or reserved pools. This preparation does not gate, score, change, or record the baseline. Adopt it once only within the same lesson and execution, fall back to the normal Discussion requests on failure, and cancel it when the attempt or route changes. Do not play instructional content until the baseline handoff and objective checks are complete.

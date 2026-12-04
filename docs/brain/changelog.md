@@ -1,3 +1,4 @@
+2026-12-04T02:44:59Z | Codex | Allow unscored replay of seen opening questions on intentional restarts. [#lesson-assessment-architecture: optional practice] [#mastery-evidence: baseline separation]
 2026-12-04T02:32:04Z | Codex | Renew expired lesson start proof once; keep checkpoints until protected restart succeeds. [#session-takeover: proof refresh] [#snapshot-persistence: safe restart]
 2026-12-04T02:22:47Z | Codex | Preload Sonoma overview and goals during baseline without exposing answers or delaying assessment. [#lesson-assessment-architecture: baseline handoff]
 2026-12-04T02:19:39Z | Codex | Give Slate and Webb recorded greetings with a nonblocking handoff to authorized teaching. [#lesson-assessment-architecture: teacher openings] [#api-routes: protected preparation]

@@ -1,5 +1,7 @@
 # Mastery Evidence Foundation
 
+An intentional restart may replay previously seen baseline prompts only as unscored practice when no clean baseline remains. Replay presentation, repeats, and typed answers are not evidence, are not graded, and do not change the original baseline eligibility or prior-exposure decision.
+
 ## How It Works
 
 The mastery evidence system creates a durable, additive evidence substrate and a deterministic facilitator reporting view. Stages 1-7 collect and qualify evidence. Stage 8 reads that evidence into educator-visible session history. It does not change learner instruction, phase progression, scoring, medals, transcripts, snapshots, prompts, or question selection.

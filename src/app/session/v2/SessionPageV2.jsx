@@ -106,6 +106,8 @@ import {
 import {
   BASELINE_EVIDENCE_PURPOSE,
   BASELINE_PROTOCOL_VERSION,
+  BASELINE_REPLAY_MODE,
+  getUnscoredBaselineReplayPlan,
   BASELINE_STATUSES,
   BASELINE_UNAVAILABLE_REASONS,
   buildBaselinePlan,
@@ -7781,18 +7783,19 @@ function SessionPageV2Inner() {
     };
   }, [lessonId, lessonKey]);
 
-  const speakBaselineText = useCallback(async (text, openingProbe = null) => {
+  const speakBaselineText = useCallback(async (text, openingProbe = null, stillCurrent = () => true) => {
     const spoken = String(text || '').trim();
-    if (!spoken) return;
+    if (!spoken || !stillCurrent()) return;
     try {
       openingProbe?.setKind('baseline');
       const audio = await (openingProbe ? openingProbe.span('synthesisMs', () => fetchTTS(spoken)) : fetchTTS(spoken));
+      if (!stillCurrent()) return;
       openingProbe?.playRequested();
       await audioEngineRef.current?.playAudio?.(audio || '', [spoken], 0, {
         onAudibleStart: () => openingProbe?.finish('spoken'),
       });
     } catch {
-      try { await audioEngineRef.current?.speak?.(spoken); } catch {}
+      if (stillCurrent()) try { await audioEngineRef.current?.speak?.(spoken); } catch {}
     } finally {
       openingProbe?.finish('no_audio');
     }
@@ -7800,6 +7803,14 @@ function SessionPageV2Inner() {
 
   const presentBaselineItem = useCallback(async (index, item, { speak = true } = {}) => {
     if (!item) return;
+    const activePlan = baselinePlanRef.current;
+    if (activePlan?.mode === BASELINE_REPLAY_MODE) {
+      const prompt = formatQuestionForSpeech(item, { layout: 'multiline' });
+      const lead = index === 0 ? 'Hi. You have seen these questions before. This is just practice. ' : '';
+      if (speak) void speakBaselineText(lead + prompt, null, () =>
+        baselinePlanRef.current === activePlan && baselineIndexRef.current === index && !executionFencedRef.current);
+      return;
+    }
     const context = getBaselineEvidenceContext(item, index);
     void masteryEvidenceClientRef.current?.recordItemPresented({
       ...context,
@@ -7847,14 +7858,16 @@ function SessionPageV2Inner() {
     const selectedItems = Array.isArray(plan?.selectedItems) ? plan.selectedItems : [];
     baselinePlanRef.current = plan;
     baselineInstructionTargetRef.current = target || null;
-    const savedResponses = Array.isArray(savedBaseline?.responses) ? savedBaseline.responses : [];
+    const isPractice = plan?.mode === BASELINE_REPLAY_MODE;
+    const savedResponses = !isPractice && Array.isArray(savedBaseline?.responses) ? savedBaseline.responses : [];
     baselineResponsesRef.current = savedResponses;
     const startIndex = Math.min(savedResponses.length, Math.max(0, selectedItems.length - 1));
     setBaselinePlan(plan);
+    baselineIndexRef.current = startIndex;
     setBaselineIndex(startIndex);
     setBaselineAnswer('');
-    setBaselineMessage("Before we start, I want to see what you already know. It's completely okay if you don't know this yet.");
-    setBaselineState(savedResponses.length === 0 ? 'greeting' : 'awaiting-response');
+    setBaselineMessage(isPractice ? 'You have seen these questions before. Your answers here will not be saved or scored.' : "Before we start, I want to see what you already know. It's completely okay if you don't know this yet.");
+    setBaselineState(!isPractice && savedResponses.length === 0 ? 'greeting' : 'awaiting-response');
     // Start only read-only preparation; do not await it or send baseline work.
     if (selectedItems.length && (!target || target === 'idle' || target === 'discussion') &&
         !executionFencedRef.current && trackedExecutionSessionIdRef.current && instructionalLessonView &&
@@ -7865,7 +7878,7 @@ function SessionPageV2Inner() {
       };
     }
     if (selectedItems.length) baselineGreetingPlayedRef.current = true;
-    if (savedResponses.length === 0) {
+    if (!isPractice && savedResponses.length === 0) {
       const learnerName = (typeof window !== 'undefined' ? localStorage.getItem('learner_name') : null) || 'friend';
       await speakBaselineText(`Hello, ${learnerName}. Before we begin our lesson, I have two questions to see what you already know. It's okay if you don't know the answers yet.`, lessonOpeningProbeRef.current);
     }
@@ -7876,6 +7889,13 @@ function SessionPageV2Inner() {
   const handleBaselineRepeat = useCallback(async () => {
     const item = baselinePlanRef.current?.selectedItems?.[baselineIndexRef.current];
     if (!item) return;
+    const activePlan = baselinePlanRef.current;
+    if (activePlan?.mode === BASELINE_REPLAY_MODE) {
+      const index = baselineIndexRef.current;
+      void speakBaselineText(formatQuestionForSpeech(item, { layout: 'multiline' }), null, () =>
+        baselinePlanRef.current === activePlan && baselineIndexRef.current === index && !executionFencedRef.current);
+      return;
+    }
     const context = getBaselineEvidenceContext(item, baselineIndexRef.current);
     void masteryEvidenceClientRef.current?.recordInteractionEvent({
       eventType: STAGE_2_EVIDENCE_EVENT_TYPES.REPEAT_USED,
@@ -7886,10 +7906,31 @@ function SessionPageV2Inner() {
     await speakBaselineText(formatQuestionForSpeech(item, { layout: 'multiline' }));
   }, [getBaselineEvidenceContext, speakBaselineText]);
 
+  const finishBaselineReplay = useCallback(async () => {
+    if (baselinePlanRef.current?.mode !== BASELINE_REPLAY_MODE || executionFencedRef.current) return;
+    baselinePlanRef.current = null;
+    setBaselinePlan(null);
+    setBaselineState('complete');
+    setBaselineAnswer('');
+    try { audioEngineRef.current?.stop(); } catch {}
+    await beginInstruction(baselineInstructionTargetRef.current);
+  }, [beginInstruction]);
+
   const handleBaselineSubmit = useCallback(async () => {
     if (baselineSubmitting) return;
-    const item = baselinePlanRef.current?.selectedItems?.[baselineIndexRef.current];
+    const plan = baselinePlanRef.current;
+    const item = plan?.selectedItems?.[baselineIndexRef.current];
     if (!item) return;
+    if (plan.mode === BASELINE_REPLAY_MODE) {
+      if (executionFencedRef.current) return;
+      const nextIndex = baselineIndexRef.current + 1;
+      if (nextIndex >= plan.selectedItems.length) return finishBaselineReplay();
+      baselineIndexRef.current = nextIndex;
+      setBaselineIndex(nextIndex);
+      setBaselineAnswer('');
+      await presentBaselineItem(nextIndex, plan.selectedItems[nextIndex]);
+      return;
+    }
     const response = String(baselineAnswer || '').trim() || "I don't know";
     setBaselineAnswer(response);
     setBaselineSubmitting(true);
@@ -7968,6 +8009,7 @@ function SessionPageV2Inner() {
     baselineAnswer,
     baselineSubmitting,
     completeBaselineAndBeginInstruction,
+    finishBaselineReplay,
     getBaselineEvidenceContext,
     presentBaselineItem,
   ]);
@@ -8315,6 +8357,13 @@ function SessionPageV2Inner() {
         return;
       }
 
+      const replayPlan = getUnscoredBaselineReplayPlan(plan, {
+        intentionalRestart: options?.restartSavedAttempt === true || String(authorizedOccurrenceId || '').startsWith('restart:'),
+      });
+      if (replayPlan) {
+        await activateBaseline(replayPlan);
+        return;
+      }
       void masteryEvidenceClientRef.current?.updateBaselineStatus({
         baselineStatus: BASELINE_STATUSES.UNAVAILABLE,
         baselineItemCount: 0,
@@ -10477,10 +10526,11 @@ function SessionPageV2Inner() {
             );
           })()}
 
-          {/* Stage 5 baseline: short pre-instruction evidence step, not a teaching phase */}
+          {/* Pre-instruction baseline or explicitly unscored repeat questions */}
           {baselineState === 'awaiting-response' && (() => {
             const item = baselinePlan?.selectedItems?.[baselineIndex] || null;
             const total = baselinePlan?.selectedItems?.length || 0;
+            const isPractice = baselinePlan?.mode === BASELINE_REPLAY_MODE;
             if (!item) return null;
             const prompt = formatQuestionForSpeech(item, { layout: 'multiline' });
             return (
@@ -10495,7 +10545,7 @@ function SessionPageV2Inner() {
                   padding: 16
                 }}>
                   <div style={{ color: '#1e3a8a', fontWeight: 800, fontSize: 14, marginBottom: 6 }}>
-                    Before we start {total ? `• ${baselineIndex + 1} of ${total}` : ''}
+                    {isPractice ? 'Unscored practice' : 'Before we start'} {total ? ' \u00b7 ' + (baselineIndex + 1) + ' of ' + total : ''}
                   </div>
                   <div style={{ color: '#374151', fontSize: 14, marginBottom: 12 }}>
                     {baselineMessage || "It's completely okay if you don't know this yet."}
@@ -10565,6 +10615,7 @@ function SessionPageV2Inner() {
                     >
                       {baselineSubmitting ? 'Saving...' : 'Continue'}
                     </button>
+                    {isPractice && <button type="button" onClick={finishBaselineReplay} style={{ ...baseBtn, padding: '10px 14px' }}>Skip practice</button>}
                   </div>
                 </div>
               </div>

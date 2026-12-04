@@ -10,6 +10,7 @@ export const BASELINE_STATUSES = Object.freeze({
 });
 
 export const BASELINE_EVIDENCE_PURPOSE = 'baseline';
+export const BASELINE_REPLAY_MODE = 'unscored_practice';
 
 export const BASELINE_UNAVAILABLE_REASONS = Object.freeze({
   NO_BASELINE_POOL: 'no_baseline_pool',
@@ -182,6 +183,7 @@ export async function buildBaselinePlan({
   const validRecords = [];
   const overlaps = [];
   const priorExposed = [];
+  const replayItems = [];
 
   for (const record of baselineRecords) {
     const recordOverlaps = [
@@ -194,6 +196,10 @@ export async function buildBaselinePlan({
     }
     const wasExposed = (record.keys || []).some((key) => exposedKeys.has(key));
     if (wasExposed) {
+      // The same prompt may be replayed outside the evidence pipeline. Never
+      // make overlapping instructional/test items eligible for this replay.
+      const { evidence_purpose: _reservedPurpose, ...practiceItem } = record.item;
+      replayItems.push(practiceItem);
       priorExposed.push({
         stable_item_id: record.identity?.stableItemId || null,
         item_content_hash: record.identity?.itemContentHash || null,
@@ -215,6 +221,7 @@ export async function buildBaselinePlan({
       candidateIdentities: baselineRecords.map((record) => record.identity),
       overlaps,
       priorExposed,
+      replayItems: replayItems.slice(0, 2),
     };
   }
 
@@ -232,4 +239,13 @@ export async function buildBaselinePlan({
     overlaps,
     priorExposed,
   };
+}
+
+// A new baseline remains preferred. Only an intentional restart can replay
+// seen items when no clean baseline is available for that reason.
+export function getUnscoredBaselineReplayPlan(plan, { intentionalRestart = false } = {}) {
+  if (!intentionalRestart || plan?.status !== BASELINE_STATUSES.UNAVAILABLE ||
+      plan.reason !== BASELINE_UNAVAILABLE_REASONS.PRIOR_EXPOSURE ||
+      !Array.isArray(plan.replayItems) || !plan.replayItems.length) return null;
+  return { mode: BASELINE_REPLAY_MODE, selectedItems: plan.replayItems.slice(0, 2) };
 }

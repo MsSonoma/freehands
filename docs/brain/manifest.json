@@ -295,6 +295,7 @@
   "mastery-evidence": {
     "file": "mastery-evidence.md",
     "systems": [
+      "unscored restart replay of previously seen baseline questions",
       "learning_evidence_sessions",
       "learning_evidence_events",
       "/api/evidence",
@@ -344,7 +345,7 @@
       "Slate learning_summary isolation",
       "instructionalEvidenceContext"
     ],
-    "last_updated": "2026-09-03T20:54:51Z",
+    "last_updated": "2026-12-04T02:44:59Z",
     "status": "active-development"
   },
   "portfolio-generation": {
@@ -637,6 +638,7 @@
   "lesson-assessment-architecture": {
     "file": "lesson-assessment-architecture.md",
     "systems": [
+      "unscored restart replay of previously seen baseline questions",
       "discussion preparation during baseline",
       "teacher recorded greeting and protected preparation",
       "scripted Sonoma greeting and one-clip lookahead",
@@ -662,7 +664,7 @@
       "saved-answer retry",
       "ungraded evaluator outage"
     ],
-    "last_updated": "2026-12-04T02:22:47Z",
+    "last_updated": "2026-12-04T02:44:59Z",
     "status": "canonical"
   },
   "session-takeover": {
