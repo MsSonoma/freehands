@@ -10663,7 +10663,7 @@ function SessionPageV2Inner() {
                     >
                       {baselineSubmitting ? 'Saving...' : 'Continue'}
                     </button>
-                    {isPractice && <button type="button" onClick={finishBaselineReplay} style={{ ...baseBtn, padding: '10px 14px' }}>Skip practice</button>}
+                    {isPractice && <button type="button" onClick={finishBaselineReplay} style={{ background: '#dbeafe', color: '#1e3a8a', border: 'none', borderRadius: 10, padding: '10px 14px', fontWeight: 800, cursor: 'pointer' }}>Skip practice</button>}
                   </div>
                 </div>
               </div>

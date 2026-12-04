@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { transform } from 'next/dist/build/swc/index.js';
 import { BASELINE_REPLAY_MODE, buildBaselinePlan, getUnscoredBaselineReplayPlan } from '../../../lib/masteryEvidence/baseline.js';
 
 const questions = [
@@ -61,4 +64,43 @@ test('the optional replay does not write a new baseline status over an existing 
   const b = page.indexOf('updateBaselineStatus', a);
   assert.ok(a >= 0 && b > a);
   assert.match(page.slice(a,b), /await activateBaseline\(replayPlan\);\s+return;/);
+});
+
+test('replay question card renders, and Skip practice hands off only unscored replay', async () => {
+  const page = readFileSync(new URL('../SessionPageV2.jsx', import.meta.url), 'utf8');
+  const start = page.indexOf("{baselineState === 'awaiting-response' && (() => {");
+  const end = page.indexOf('{/* Complete Lesson button during test review */}', start);
+  assert.ok(start >= 0 && end > start);
+  const card = page.slice(start, end).trim().slice(1, -1);
+  const { code } = await transform('returnCard = (' + card + ');', {
+    jsc: { parser: { syntax: 'ecmascript', jsx: true }, target: 'es2022' },
+  });
+  const renderCard = new Function('React', 'fixture', 'let returnCard; const {' +
+    'baselineState, baselinePlan, baselineIndex, BASELINE_REPLAY_MODE, formatQuestionForSpeech, ' +
+    'baselineMessage, AutoGrowingSonomaTextarea, baselineAnswer, baselineSubmitting, ' +
+    'handleBaselineRepeat, handleBaselineSubmit, finishBaselineReplay' +
+    '} = fixture; ' + code + '; return returnCard;');
+  let handoffs = 0;
+  const fixture = {
+    baselineState: 'awaiting-response',
+    baselineIndex: 0,
+    BASELINE_REPLAY_MODE,
+    formatQuestionForSpeech: item => item.question,
+    baselineAnswer: '',
+    baselineSubmitting: false,
+    AutoGrowingSonomaTextarea: () => null,
+    finishBaselineReplay: () => { handoffs++; },
+  };
+  const replay = renderCard(React, { ...fixture, baselinePlan: { mode: BASELINE_REPLAY_MODE, selectedItems: questions } });
+  assert.match(renderToStaticMarkup(replay), /Unscored practice[\s\S]*What is two plus four\?[\s\S]*Skip practice/);
+  function findSkip(element) {
+    if (!React.isValidElement(element)) return null;
+    if (element.type === 'button' && element.props.children === 'Skip practice') return element;
+    return React.Children.toArray(element.props.children).map(findSkip).find(Boolean) || null;
+  }
+  findSkip(replay).props.onClick();
+  assert.equal(handoffs, 1);
+  const normal = renderCard(React, { ...fixture, baselinePlan: { selectedItems: questions } });
+  assert.match(renderToStaticMarkup(normal), /Before we start/);
+  assert.equal(findSkip(normal), null);
 });
