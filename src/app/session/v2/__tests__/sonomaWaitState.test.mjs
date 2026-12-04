@@ -52,3 +52,11 @@ test('AudioEngine separates actual playback from a pending browser audio load', 
   clip.onended(); await task;
   assert.equal(states.at(-1),'idle');
 });
+
+test('indicator ships the full ring animation with its route-local stylesheet', () => {
+  const styles = readFileSync(new URL('../../components/SonomaWaitIndicator.module.css', import.meta.url), 'utf8');
+  assert.match(styles, /@keyframes sonomaWaitSpin/);
+  assert.match(styles, /border-top-color: #fff/);
+  assert.match(styles, /border-top-color: #c7442e/);
+  assert.match(styles, /prefers-reduced-motion: reduce/);
+});

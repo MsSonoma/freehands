@@ -2,7 +2,7 @@
 
 ## Learner-visible wait status
 
-The V2 lesson mounts the original two-ring VideoPanel spinner as a non-blocking overlay. Use the wait-state resolver for foreground navigation, lesson preparation, response generation, grading, and buffering of the active clip. Do not show it for queued next-sentence prefetches, the learner waiting for Next or answering, microphone capture, playback, paused speech, or intentionally blocking dialogs. AudioEngine keeps its original phase event contract and exposes separate playback-status notifications for the overlay. Lesson and route loading use the same accessible indicator, including reduced motion.
+The V2 lesson mounts the original two-ring VideoPanel spinner as a non-blocking overlay. Use the wait-state resolver for foreground navigation, lesson preparation, response generation, grading, and buffering of the active clip. Do not show it for queued next-sentence prefetches, the learner waiting for Next or answering, microphone capture, playback, paused speech, or intentionally blocking dialogs. AudioEngine keeps its original phase event contract and exposes separate playback-status notifications for the overlay. Lesson and route loading use the same accessible indicator, including reduced motion. Keep the ring styles and keyframes in the indicator CSS module; current lesson routes do not import the retired global stylesheet.
 
 **Status:** Production-ready - All critical issues from second audit fixed  
 **Created:** 2025-12-30  
