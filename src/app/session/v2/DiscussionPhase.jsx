@@ -657,6 +657,7 @@ export class DiscussionPhase {
   }
 
   destroy() {
+    this.#eventBus.emit('discussionSpeechPreparing', false);
     this.#destroyed = true;
     this.#baselinePrefetch?.cancel();
     ++this.#submitGen;
@@ -890,8 +891,11 @@ export class DiscussionPhase {
     }
     this.#emitSentenceChange(key);
 
-    const audio = this.#sentenceAudios.has(key) ? this.#sentenceAudios.get(key) : await this.#prepareSentenceAudio(key);
+    const mustPrepare = !this.#sentenceAudios.has(key);
+    this.#eventBus.emit('discussionSpeechPreparing', mustPrepare);
+    const audio = mustPrepare ? await this.#prepareSentenceAudio(key) : this.#sentenceAudios.get(key);
     if (this.#destroyed || generation !== this.#sentenceSpeechGeneration) return;
+    this.#eventBus.emit('discussionSpeechPreparing', false);
     const nextKey = this.#getNextKey(key);
     if (nextKey) void this.#prepareSentenceAudio(nextKey);
 

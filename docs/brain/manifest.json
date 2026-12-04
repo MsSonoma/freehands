@@ -376,6 +376,7 @@
   "v2-architecture": {
     "file": "v2-architecture.md",
     "systems": [
+      "lesson loading spinner and foreground audio status",
       "parallel implementation strategy",
       "feature flag system",
       "architectural boundaries",
@@ -442,7 +443,7 @@
       "facilitator-lessons",
       "supabase-lesson-load"
     ],
-    "last_updated": "2026-02-04T00:10:00Z",
+    "last_updated": "2026-12-04T02:55:05Z",
     "status": "active-development"
   },
   "mr-mentor-conversation-flows": {

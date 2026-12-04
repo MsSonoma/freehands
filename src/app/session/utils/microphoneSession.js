@@ -3,6 +3,16 @@ let microphoneRequestPromise = null;
 let microphoneUseCount = 0;
 let microphoneRequestEpoch = 0;
 const pendingMicrophoneWaiters = new Set();
+const microphoneCaptureListeners = new Set();
+
+function announceMicrophoneCapture() {
+  for (const fn of microphoneCaptureListeners) { try { fn(); } catch {} }
+}
+
+export function subscribeMicrophoneCapture(fn) {
+  microphoneCaptureListeners.add(fn);
+  return () => { microphoneCaptureListeners.delete(fn); };
+}
 
 function microphoneAbortError() {
   const error = new Error('Microphone request cancelled');
@@ -68,6 +78,7 @@ function activateStream(stream) {
   }
   microphoneUseCount = 1;
   setTracksEnabled(stream, true);
+  announceMicrophoneCapture();
   return stream;
 }
 
@@ -192,6 +203,7 @@ export function pauseReusableMicrophoneStream(stream = cachedMicrophoneStream) {
     microphoneUseCount = 0;
     stopStream(stream);
     cachedMicrophoneStream = null;
+    announceMicrophoneCapture();
   } else {
     stopStream(stream);
   }
@@ -209,5 +221,6 @@ export function releaseReusableMicrophoneStream() {
   cachedMicrophoneStream = null;
   microphoneRequestPromise = null;
   microphoneUseCount = 0;
+  announceMicrophoneCapture();
   restorePlaybackWhenIdle();
 }

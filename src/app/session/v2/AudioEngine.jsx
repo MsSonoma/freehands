@@ -256,6 +256,7 @@ export class AudioEngine {
       return;
     }
 
+    this.#emit('playbackStatus', 'buffering');
     // Try HTMLAudio first (better mobile compatibility). If both audio paths fail
     // (bad base64, autoplay restrictions, decode errors), fall back to synthetic
     // so the learner still gets captions and the session can proceed.
@@ -287,6 +288,8 @@ export class AudioEngine {
         this.#audioElement.onerror = null;
         this.#audioElement.ontimeupdate = null;
         this.#audioElement.onpause = null;
+        this.#audioElement.onplaying = null;
+        this.#audioElement.onwaiting = null;
         this.#audioElement.pause();
         this.#audioElement.src = '';
         this.#audioElement = null;
@@ -314,6 +317,7 @@ export class AudioEngine {
     this.#clearSpeechGuard();
     
     this.#isPlaying = false;
+    this.#emit('playbackStatus', 'idle');
     
     // Emit 'end' with skipped: true so controllers can advance
     if (wasPlaying) {
@@ -322,6 +326,7 @@ export class AudioEngine {
   }
   
   pause() {
+    if (this.#isPlaying) this.#emit('playbackStatus', 'paused');
     if (this.#audioElement) {
       try {
         this.#htmlAudioPausedAt = this.#audioElement.currentTime || 0;
@@ -353,7 +358,9 @@ export class AudioEngine {
     if (this.#audioElement && this.#htmlAudioPausedAt > 0) {
       try {
         this.#audioElement.currentTime = this.#htmlAudioPausedAt;
+        this.#emit('playbackStatus', 'buffering');
         await this.#audioElement.play();
+        this.#emit('playbackStatus', 'playing');
         this.#startVideo();
         
         // Resume caption timers
@@ -367,6 +374,7 @@ export class AudioEngine {
         // Resume speech guard
         this.#armSpeechGuard(remaining);
       } catch (err) {
+        this.#emit('playbackStatus', 'paused');
         console.error('[AudioEngine] Resume failed:', err);
       }
     } else if (this.#audioBuffer && this.#webAudioPausedAt > 0) {
@@ -481,16 +489,20 @@ export class AudioEngine {
         }
       };
       
+      audio.onplaying = () => { if (this.#audioElement === audio) this.#emit('playbackStatus', 'playing'); };
+      audio.onwaiting = () => { if (this.#audioElement === audio && !audio.paused) this.#emit('playbackStatus', 'buffering'); };
       const playPromise = audio.play();
       
       // Start video when audio play succeeds (more reliable than onplay event)
       if (playPromise && playPromise.then) {
         playPromise.then(() => {
+          if (this.#audioElement === audio && !audio.paused) this.#emit('playbackStatus', 'playing');
           if (!audio.muted) { try { options.onAudibleStart?.(); } catch {} }
           this.#startVideo();
         }).catch(reject);
       } else {
         // Fallback for browsers that don't return a promise
+        if (!audio.paused) this.#emit('playbackStatus', 'playing');
         this.#startVideo();
       }
       
@@ -502,6 +514,7 @@ export class AudioEngine {
   
   // Private: WebAudio path (iOS fallback)
   async #playWebAudio(base64, sentences, startIndex, options = {}) {
+    this.#emit('playbackStatus', 'buffering');
     const arrayBuffer = this.#base64ToArrayBuffer(base64);
     
     return new Promise(async (resolve, reject) => {
@@ -540,6 +553,7 @@ export class AudioEngine {
         
         // Start playback
         source.start(0, offset);
+        this.#emit('playbackStatus', 'playing');
         if (!this.#isMuted) { try { options.onAudibleStart?.(); } catch {} }
         this.#startVideo();
         
@@ -574,6 +588,7 @@ export class AudioEngine {
     };
     
     source.start(0, offset);
+    this.#emit('playbackStatus', 'playing');
     this.#startVideo();
     
     const duration = this.#audioBuffer.duration - offset;
@@ -583,6 +598,7 @@ export class AudioEngine {
   
   // Private: Synthetic path (no audio, just captions + video)
   async #playSynthetic(sentences, startIndex) {
+    this.#emit('playbackStatus', 'playing');
     const duration = this.#computeHeuristicDuration(sentences);
     
     this.#startVideo();
@@ -691,6 +707,7 @@ export class AudioEngine {
   // Private: Cleanup
   #cleanup() {
     this.#isPlaying = false;
+    this.#emit('playbackStatus', 'idle');
     
     // Pause video when audio ends (video syncs with TTS)
     if (this.#videoElement) {

@@ -1,7 +1,9 @@
+import SonomaWaitIndicator from './components/SonomaWaitIndicator';
+
 export default function LoadingLessonRoute() {
   return (
     <main aria-busy="true" style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: '#101827', color: '#fff' }}>
-      <p role="status">Opening lesson...</p>
+      <SonomaWaitIndicator label="Opening lesson..." reason="navigation" />
     </main>
   )
 }

@@ -17,7 +17,7 @@
  * Enable via localStorage flag: localStorage.setItem('session_architecture_v2', 'true')
  */
 
-import { Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { Suspense, useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import jsPDF from 'jspdf';
 import { getSupabaseClient } from '@/app/lib/supabaseClient';
@@ -87,7 +87,9 @@ import TeacherKeyboardMathWorkspace from '../../components/TeacherKeyboardMathWo
 import { restoreDiscussionAwards, queueDiscussionAwards, acknowledgeDiscussionAward } from './discussionObjectiveAwards.mjs';
 import { restoreDiscussionObjectivePlan } from './restoreDiscussionObjectivePlan.mjs';
 import AutoGrowingSonomaTextarea from '../../components/AutoGrowingSonomaTextarea';
-import { isMicrophoneCapturing } from '../utils/microphoneSession';
+import { isMicrophoneCapturing, subscribeMicrophoneCapture } from '../utils/microphoneSession';
+import SonomaWaitIndicator from '../components/SonomaWaitIndicator';
+import { getSonomaWaitState, SONOMA_WAIT_LABELS } from './sonomaWaitState.mjs';
 import { measureSonomaLandscapeRoom, resolveSonomaKeyboardClearance } from './sonomaKeyboardLayout.mjs';
 import SessionVisualAidsCarousel from '../components/SessionVisualAidsCarousel';
 import { useSessionTracking } from '@/app/hooks/useSessionTracking';
@@ -1430,6 +1432,23 @@ function SessionPageV2Inner() {
   const discussionCompletedIndicesRef = useRef([]); // ref mirror for completed objective indices
   const [activeCaptionIndex, setActiveCaptionIndex] = useState(-1);
   const [engineState, setEngineState] = useState('idle');
+  const [playbackStatus, setPlaybackStatus] = useState('idle');
+  const [helpPlaybackStatus, setHelpPlaybackStatus] = useState('idle');
+  const [discussionSpeechPreparing, setDiscussionSpeechPreparing] = useState(false);
+  const [foregroundSpeechPending, setForegroundSpeechPending] = useState(false);
+  const latestSpeechLoadRef = useRef(null);
+  const microphoneCapturing = useSyncExternalStore(subscribeMicrophoneCapture, isMicrophoneCapturing, () => false);
+  const trackForegroundSpeechLoad = useCallback(async (work) => {
+    const token = Symbol();
+    latestSpeechLoadRef.current = token;
+    setForegroundSpeechPending(true);
+    try { return await work(); } finally {
+      if (latestSpeechLoadRef.current === token) {
+        latestSpeechLoadRef.current = null;
+        setForegroundSpeechPending(false);
+      }
+    }
+  }, []);
   const [isMuted, setIsMuted] = useState(false);
   const [events, setEvents] = useState([]);
   const [downloadError, setDownloadError] = useState('');
@@ -5369,6 +5388,8 @@ function SessionPageV2Inner() {
     document.addEventListener('click', unlockAudio, { once: true });
     document.addEventListener('touchstart', unlockAudio, { once: true });
     
+    // Speaking starts only when audio or the caption fallback is visible.
+    engine.on('playbackStatus', setPlaybackStatus);
     // Subscribe to AudioEngine events
     engine.on('start', (data) => {
       addEvent('ðŸŽ¬ AudioEngine START');
@@ -5842,6 +5863,7 @@ function SessionPageV2Inner() {
       try { audioEngineRef.current?.pause?.(); } catch {}
     };
     studyEngine.on('start', onHelpAudioStart);
+    studyEngine.on('playbackStatus', setHelpPlaybackStatus);
     const openingController = new OpeningActionsController(
       eventBusRef.current,
       audioEngineRef.current,
@@ -6011,6 +6033,10 @@ function SessionPageV2Inner() {
     
 
     discussionPhaseRef.current = phase;
+    setDiscussionSpeechPreparing(false);
+    const unsubSpeechPreparing = eventBusRef.current.on('discussionSpeechPreparing', (pending) => {
+      if (discussionPhaseRef.current === phase) setDiscussionSpeechPreparing(Boolean(pending));
+    });
 
     // Wire listeners before prefetch: a saved chat can become ready synchronously.
     // Starting prefetch earlier loses the ready event and strands the resumed input.
@@ -6171,6 +6197,8 @@ function SessionPageV2Inner() {
       try { unsubLearnerTurnReady?.(); } catch {}
       try { unsubLearnerTurnEnded?.(); } catch {}
       try { unsubDiscussionComplete?.(); } catch {}
+      try { unsubSpeechPreparing?.(); } catch {}
+      setDiscussionSpeechPreparing(false);
 
       try { phase.destroy(); } catch {}
       discussionPhaseRef.current = null;
@@ -7591,10 +7619,10 @@ function SessionPageV2Inner() {
     const spoken = String(text || '').trim();
     if (!spoken || !audioEngineRef.current) return;
     try {
-      const audio = await fetchTTS(spoken);
+      const audio = await trackForegroundSpeechLoad(() => fetchTTS(spoken));
       await audioEngineRef.current.playAudio(audio || '', [spoken]);
     } catch {}
-  }, []);
+  }, [trackForegroundSpeechLoad]);
 
   const presentRetentionItem = useCallback(async (index, item, { speak = true } = {}) => {
     if (!item) return;
@@ -7788,7 +7816,8 @@ function SessionPageV2Inner() {
     if (!spoken || !stillCurrent()) return;
     try {
       openingProbe?.setKind('baseline');
-      const audio = await (openingProbe ? openingProbe.span('synthesisMs', () => fetchTTS(spoken)) : fetchTTS(spoken));
+      const audio = await trackForegroundSpeechLoad(() =>
+        openingProbe ? openingProbe.span('synthesisMs', () => fetchTTS(spoken)) : fetchTTS(spoken));
       if (!stillCurrent()) return;
       openingProbe?.playRequested();
       await audioEngineRef.current?.playAudio?.(audio || '', [spoken], 0, {
@@ -7799,7 +7828,7 @@ function SessionPageV2Inner() {
     } finally {
       openingProbe?.finish('no_audio');
     }
-  }, []);
+  }, [trackForegroundSpeechLoad]);
 
   const presentBaselineItem = useCallback(async (index, item, { speak = true } = {}) => {
     if (!item) return;
@@ -9123,9 +9152,7 @@ function SessionPageV2Inner() {
   if (executionAuthorization === 'pending' || (executionAuthorization === 'allowed' && (loading || learnerLoading))) {
     return (
       <div style={{ minHeight: '100vh', background: '#f9fafb', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ fontSize: '1.125rem', color: '#1f2937' }}>
-          {executionAuthorization === 'pending' ? 'Authorizing Syllabus lesson...' : (loading ? 'Loading lesson...' : 'Loading learner profile...')}
-        </div>
+        <SonomaWaitIndicator reason="opening" label={executionAuthorization === 'pending' ? 'Opening your lesson...' : (loading ? 'Loading lesson...' : 'Loading learner profile...')} />
       </div>
     );
   }
@@ -9147,6 +9174,7 @@ function SessionPageV2Inner() {
         <div style={{ background: '#fff7ed', color: '#9a3412', padding: 24, borderRadius: 8, maxWidth: 520, textAlign: 'center' }}>
           <h2 style={{ fontWeight: 700, marginBottom: 8 }}>{completionFailed ? 'Completion still needs to be recorded' : 'Recording lesson completion…'}</h2>
           <p>{completionFailed ? 'Your lesson work and transcript are still here. Retry before leaving this page.' : 'Please keep this page open while the canonical lesson history is updated.'}</p>
+          {!completionFailed && <SonomaWaitIndicator reason="saving" label="Saving the lesson..." />}
           {completionFailed && (
             <button
               type="button"
@@ -9198,6 +9226,25 @@ function SessionPageV2Inner() {
     );
   }
   
+  const visiblePlayback = openingActionActive ? helpPlaybackStatus : playbackStatus;
+  const waitReason = getSonomaWaitState({
+    blocked: Boolean(startSessionError || executionEndedReason || isTakenOverNotification || showTakeoverDialog ||
+      showGames || showVisualAids || showWords || showTutorial || showDiscussionObjectives ||
+      showFullscreenPlayTimer || showPlayTimeExpired || showTimerControl || showTimerSettingsEdit),
+    recording: microphoneCapturing,
+    playback: visiblePlayback,
+    phase: currentPhase, discussionState, exerciseState, comprehensionState, worksheetState, testState,
+    waitingForNext: currentPhase === 'discussion' && discussionSentenceInfo?.waitingForNext === true,
+    preparingSpeech: foregroundSpeechPending || (currentPhase === 'discussion' && discussionSpeechPreparing),
+    checking: baselineSubmitting || retentionSubmitting || comprehensionSubmitting || worksheetSubmitting || testSubmitting,
+    openingActionBusy,
+    baselineGreeting: baselineState === 'greeting',
+    learnerCanAnswerOpening: baselineState === 'awaiting-response' || retentionState === 'awaiting-response',
+    preparingSession: startSessionLoading,
+    restoringSession: !snapshotLoaded || !audioReady,
+    teachingBusy: teachingLoading,
+  });
+
   // Side-by-side video and transcript share the exact height left above the
   // footer; landscape keyboard use no longer activates the old collapse ramp.
   const timelineLandscapeTop = '0px';
@@ -9363,6 +9410,7 @@ function SessionPageV2Inner() {
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'top center' }}
           />
           
+          <SonomaWaitIndicator overlay reason={waitReason} label={SONOMA_WAIT_LABELS[waitReason]} />
           {/* Tour stays inside the video in the same corner stack as question progress. */}
           <div data-testid="sonoma-video-top-right" style={{
             position: 'absolute',
