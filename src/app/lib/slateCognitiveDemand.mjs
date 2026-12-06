@@ -51,7 +51,7 @@ function signalsForFragment(fragment) {
   const evidence = /\b(?:use|give|cite|identify|find|name|state)\b.{0,50}\b(?:evidence|result|results|data|observation)\b|\bwhat\s+(?:fact|result|detail|part|number|observation)\b.{0,60}\b(?:show|shows|support|supports|tell|tells|help|helps)\b/.test(value)
   const explain = /\b(?:explain|justify|defend)\b|\bwhy\b|\bhow\s+(?:does|do|did|can|could|would)\b/.test(value)
   const evaluate = /\b(?:evaluate|judge)\b|\bwhich\b.{0,70}\b(?:better\s+meets|best\s+meets|meets\s+all|follows\s+all|works\s+better|is\s+better)\b|\bdoes\b.{0,60}\bmeet\b/.test(value)
-  const compare = /\bcompare\b|\bhow\b.{0,50}\b(?:different|similar)\b|\bwhat\s+changed\b|\bwhich\b.{0,60}\b(?:more|less|farther|closer|larger|smaller|greater|fewer)\b/.test(value)
+  const compare = /\bcompare\b|\bhow\b.{0,50}\b(?:different|similar)\b|\bwhat\s+changed\b|\bwhich\b.{0,60}\b(?:more|less|farther|closer|larger|smaller|greater|fewer|longer|shorter|higher|lower)\b/.test(value)
   const calculate = /\b(?:calculate|compute|solve)\b|\bfind\s+the\s+(?:sum|difference|product|quotient|value|answer)\b/.test(value)
   const predict = /\bpredict\b|\bwhat\s+(?:will|would)\s+happen\b|\bwhat\s+do\s+you\s+think\s+will\b/.test(value)
   const plan = /\bplan\b.{0,40}\b(?:test|experiment|procedure)\b|\b(?:describe|state|tell)\b.{0,35}\bhow\b.{0,35}\b(?:test|experiment)\b|\bhow\s+should\b.{0,35}\b(?:test|compare)\b/.test(value)

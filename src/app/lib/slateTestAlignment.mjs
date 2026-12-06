@@ -2,7 +2,17 @@ import { normalizeSlateCognitiveDemandType, validateSlateCognitiveDemand } from 
 
 // Objective coverage is distinct from topical relevance. A question about the
 // same subject does not necessarily assess the skill taught in Liftoff.
-const REASONING_SKILL = /\b(defend(?:ing|s|ed)?|justif(?:y|ies|ied|ication)|explain(?:ing|s|ed)?|prov(?:e|ing|es)|reasonab(?:le|leness)|compar(?:e|ing)|interpret|choose.{0,45}strateg|plan and solve)\b/i
+// For old Liftoff components without typed evidence, require an explicit
+// instruction to give a reason, not the presence of compare or interpret.
+const EXPLICIT_REASONING_INSTRUCTION = /(?:^|[.!?;:]\s*|\b(?:and|then|must|can|to)\s+)(?:explain\s+(?:why|how|the\s+reason(?:ing)?)\b|defend\b|justify\b|prove\b|give\s+(?:a|one|the)\s+reason\b)/i
+const TYPED_EVIDENCE = new Set(['reasoned_explanation', 'calculation', 'application', 'recognition'])
+const LEGACY_REASONING_TITLE = /\b(defend(?:ing|s|ed)?|justif(?:y|ies|ied|ication)|explain(?:ing|s|ed)?|reasonab(?:le|leness)|prov(?:e|ing))\b/i
+
+export function slateObjectiveRequiresExplanation(objective = {}) {
+  const evidenceType = text(objective.evidenceType).toLowerCase()
+  if (TYPED_EVIDENCE.has(evidenceType)) return evidenceType === 'reasoned_explanation'
+  return [objective.name, objective.description].some(value => EXPLICIT_REASONING_INSTRUCTION.test(text(value)))
+}
 const REASONING_QUESTION = /\b(explain(?:ing)?|justif(?:y|ying)|defend(?:ing)?|prov(?:e|ing)|why|reasoning|describe.{0,35}how|show.{0,20}why|compar(?:e|ing).{0,35}strateg|interpret)\b/i
 
 function text(value) { return String(value ?? '').trim() }
@@ -36,7 +46,7 @@ function priorQuestions(lesson, liftoff) {
   return new Set([...fromLesson, ...history].map(fingerprint).filter(Boolean))
 }
 
-export function validateSlateTestAlignment({ lesson = {}, liftoff = null, testItems = [], assessmentPlan = liftoff?.assessmentPlan } = {}) {
+export function validateSlateTestAlignment({ lesson = {}, liftoff = null, testItems = [], assessmentPlan = liftoff?.assessmentPlan, newTest = false } = {}) {
   const originalObjectives = assessmentObjectives(lesson, liftoff)
   const selected = assessmentPlan?.mode === 'selected_objectives' ? new Set(Array.isArray(assessmentPlan.selectedObjectiveIds) ? assessmentPlan.selectedObjectiveIds : []) : null
   const objectives = selected ? originalObjectives.filter(row => selected.has(row.id)) : originalObjectives
@@ -49,9 +59,8 @@ export function validateSlateTestAlignment({ lesson = {}, liftoff = null, testIt
   const objectiveIds = new Set(objectives.map(x => x.id))
   if (objectiveIds.size !== objectives.length) errors.push('duplicate_objective_ids')
   if (!liftoffAssessment) {
-    const modes = new Set(['reasoned_explanation', 'calculation', 'application', 'recognition'])
     for (const objective of objectives) {
-      if (!modes.has(objective.evidenceType)) errors.push(`invalid_evidence_type:${objective.id}`)
+      if (!TYPED_EVIDENCE.has(objective.evidenceType)) errors.push(`invalid_evidence_type:${objective.id}`)
     }
   }
 
@@ -98,10 +107,14 @@ export function validateSlateTestAlignment({ lesson = {}, liftoff = null, testIt
       errors.push(`invalid_choices:${index + 1}`)
     }
 
-    const mustExplain = objective && (objective.evidenceType === 'reasoned_explanation' ||
-      REASONING_SKILL.test([objective.name, objective.description].join(' ')))
+    const mustExplain = Boolean(objective && slateObjectiveRequiresExplanation(objective))
     const demandType = normalizeSlateCognitiveDemandType(item.demandType)
-    const itemExplains = !isChoice && !isBoolean && (demandType === 'explain' || REASONING_QUESTION.test(prompt))
+    const itemExplains = !isChoice && !isBoolean && (demandType ? demandType === 'explain' : REASONING_QUESTION.test(prompt))
+    // Apply the new writing rule only when generating. Do not invalidate a
+    // previously approved test or reset answers when a learner resumes it.
+    if (newTest && liftoffAssessment && objective && itemExplains && !mustExplain) {
+      errors.push('unrequested_explanation:' + id)
+    }
     const hasReasoningReference = [...expected, text(item.expected)]
       .some(answer => (answer.match(/[a-z]+/gi) || []).length >= 4)
 
@@ -118,17 +131,15 @@ export function validateSlateTestAlignment({ lesson = {}, liftoff = null, testIt
 
   for (const obj of objectives) {
     if (!seenObjectives.has(obj.id)) errors.push(`objective_not_assessed:${obj.id}`)
-    const mustExplain = obj.evidenceType === 'reasoned_explanation' ||
-      REASONING_SKILL.test([obj.name, obj.description].join(' '))
+    const mustExplain = slateObjectiveRequiresExplanation(obj)
     if (liftoffAssessment && mustExplain && !reasoningCovered.has(obj.id)) {
       errors.push(`reasoning_not_assessed:${obj.id}`)
     }
   }
 
-  const lessonDemandsReasoning = /\b(defend(?:ing|s|ed)?|justif(?:y|ies|ied|ication)|explain(?:ing|s|ed)?|reasonab(?:le|leness)|prov(?:e|ing))\b/i.test(
+  const lessonDemandsReasoning = !liftoffAssessment && LEGACY_REASONING_TITLE.test(
     [lesson?.title, lesson?.blurb, lesson?.description].map(text).join(' '))
-  if (!selected && lessonDemandsReasoning && !objectives.some(obj =>
-    obj.evidenceType === 'reasoned_explanation' || REASONING_SKILL.test([obj.name, obj.description].join(' ')))) {
+  if (!selected && lessonDemandsReasoning && !objectives.some(slateObjectiveRequiresExplanation)) {
     errors.push('lesson_reasoning_missing_from_objectives')
   }
   if (!selected && lessonDemandsReasoning && !problems.some(item =>

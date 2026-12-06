@@ -197,3 +197,82 @@ test('Liftoff independent test rejects choose plus evidence plus explanation bun
   assert.equal(result.ok, false)
   assert.ok(result.errors.includes('stacked_cognitive_demands:1'), JSON.stringify(result.errors))
 })
+
+function comparisonItems() {
+  return Array.from({ length: 6 }, (_, i) => ({
+    objectiveId: 'jump',
+    demandType: 'compare',
+    criterion: 'State which jump is longer.',
+    question: 'The frog jumps ' + (4 + i) + ' feet. The toad jumps ' + (3 + i) + ' feet. Which jump was longer?',
+    expectedAny: ['The frog jump.'],
+  }))
+}
+
+test('Liftoff accepts direct comparisons without a written explanation', () => {
+  for (const description of ['Compare two jump lengths.', 'Interpret two recorded jump lengths.']) {
+    const liftoff = { components: [{ id: 'jump', name: 'Jump lengths', description, essential: true }] }
+    const result = validateSlateTestAlignment({
+      lesson: { title: 'Explaining how we read the jump chart' }, liftoff, testItems: comparisonItems(),
+    })
+    assert.equal(result.ok, true, JSON.stringify(result.errors))
+  }
+})
+
+test('Liftoff rejects an abstract explanation added to an ordinary comparison', () => {
+  const liftoff = { components: [{ id: 'jump', description: 'Compare two jump lengths.', essential: true }] }
+  const testItems = [...comparisonItems(), {
+    objectiveId: 'jump', demandType: 'explain', criterion: 'Give one reason.',
+    question: 'Why might these differences matter?', expectedAny: ['The frogs have different living conditions.'],
+  }]
+  const result = validateSlateTestAlignment({ liftoff, testItems, newTest: true })
+  assert.deepEqual(result.errors, ['unrequested_explanation:jump'])
+  assert.equal(validateSlateTestAlignment({ liftoff, testItems }).ok, true)
+})
+
+test('Liftoff still requires an explanation for a legacy objective explicitly asking why', () => {
+  const liftoff = { components: [{ id: 'jump', description: 'Compare the jumps and explain why the surfaces affect them.', essential: true }] }
+  const result = validateSlateTestAlignment({ liftoff, testItems: comparisonItems() })
+  assert.deepEqual(result.errors, ['reasoning_not_assessed:jump'])
+  const testItems = [...comparisonItems(), {
+    objectiveId: 'jump', demandType: 'explain', criterion: 'Explain why the frog pushed off farther on the board.',
+    question: 'The frog pushed off a firm board instead of soft mud. Why did the firm board help it jump farther?',
+    expectedAny: ['The board gave it a firm surface to push against.'],
+  }]
+  assert.equal(validateSlateTestAlignment({ liftoff, testItems }).ok, true)
+})
+
+test('typed objective evidence takes precedence over incidental explanation wording', () => {
+  const liftoff = { components: [{
+    id: 'jump', name: 'Compare jumps', description: 'Explain how to read the chart before practice.',
+    evidenceType: 'recognition', essential: true,
+  }] }
+  assert.equal(validateSlateTestAlignment({ liftoff, testItems: comparisonItems() }).ok, true)
+})
+
+test('selected comparison excludes deferred reasoning while full tests still require it', () => {
+  const components = [
+    { id: 'jump', name: 'Compare jump lengths', essential: true, evidenceState: 'independent' },
+    { id: 'why', name: 'Justify the comparison', essential: true, evidenceType: 'reasoned_explanation', evidenceState: 'taught' },
+  ]
+  const testItems = comparisonItems()
+  const assessmentPlan = {
+    mode: 'selected_objectives', selectedObjectiveIds: ['jump'], originalObjectiveIds: ['jump', 'why'],
+  }
+  const selected = validateSlateTestAlignment({
+    liftoff: { components, assessmentPlan }, testItems, newTest: true,
+  })
+  assert.equal(selected.ok, true, JSON.stringify(selected.errors))
+  assert.deepEqual(selected.coveredIds, ['jump'])
+  const full = validateSlateTestAlignment({ liftoff: { components }, testItems, newTest: true })
+  assert.ok(full.errors.includes('reasoning_not_assessed:why'))
+  const explanation = {
+    objectiveId: 'why', demandType: 'explain', criterion: 'Give the reason the frog jumped farther.',
+    question: 'The frog jumped 9 feet. The toad jumped 4 feet. Why is the frog the longer jumper?',
+    expectedAny: ['Nine feet is more than four feet.'],
+  }
+  const completed = validateSlateTestAlignment({
+    liftoff: { components }, testItems: [...testItems, explanation], newTest: true,
+  })
+  assert.equal(completed.ok, true, JSON.stringify(completed.errors))
+  assert.deepEqual(completed.coveredIds, ['jump', 'why'])
+})

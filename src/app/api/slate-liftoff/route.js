@@ -14,7 +14,7 @@ import {
 import { observeSlateMathWorking, verifySlateMathSubmission } from '@/app/lib/slateMath.mjs'
 import { buildSlateAssessmentPlan } from '@/app/lib/slateConclusion.mjs'
 import { slateConclusionContext } from '@/app/lib/slateConclusion.server.mjs'
-import { validateSlateTestAlignment } from '@/app/lib/slateTestAlignment.mjs'
+import { slateObjectiveRequiresExplanation, validateSlateTestAlignment } from '@/app/lib/slateTestAlignment.mjs'
 import { validateSlateCognitiveDemand } from '@/app/lib/slateCognitiveDemand.mjs'
 import { isSlateLineHelpDuplicate, safeSlateLineHelpHistory } from '@/app/lib/slateLineHelp.mjs'
 import { validateLiftoffEvidenceAgainstDemand } from '@/app/lib/slateLiftoffPartialEvidence.mjs'
@@ -210,7 +210,12 @@ function slateIndependentItemKey(item) {
 function prepareTestPrompt(lesson, state) {
   const components = (Array.isArray(state?.components) ? state.components : [])
     .filter(component => component?.essential !== false && (!state.assessmentPlan || state.assessmentPlan.selectedObjectiveIds.includes(component.id)))
-    .map(component => ({ id: component.id, name: component.name, description: component.description }))
+    .map(component => ({
+      id: component.id,
+      name: component.name,
+      description: component.description,
+      requiresExplanation: slateObjectiveRequiresExplanation(component),
+    }))
   const priorProblems = (Array.isArray(state?.problemHistory) ? state.problemHistory : [])
     .map(problem => problem?.prompt).filter(Boolean).slice(-40)
   const count = Math.max(6, components.length)
@@ -229,7 +234,10 @@ COGNITIVE-LOAD CONTRACT:
 - Never combine operations in one requested response. Do not ask choose + explain, compare + justify, find evidence + interpret it, calculate + explain, evaluate + defend, or plan + conclude in one item.
 - Do not ask for several separately gradable outputs in one item, such as "state the problem, one criterion, and one constraint."
 - If one objective requires several operations, split them across separate held-out items mapped to the SAME objectiveId. The application combines those separate observations into objective-level evidence.
-- For an objective that truly requires explanation or defense, include at least one separate free-response EXPLAIN item. Other items for that objective may separately test comparison, evidence selection, evaluation, or another single operation.
+- Ask ordinary comprehension questions by default. Ask what happened, which item fits, what a detail shows, or what changes, using the shortest ordinary wording that measures the actual skill.
+- A comparison can ask "Which jump was longer?" A cause check can ask "What made the ice melt?" Do not add a defense, opinion, life lesson, or abstract reflection to a task that can be answered directly.
+- If requiresExplanation is false, do not generate an EXPLAIN item for that objective. Comparing, interpreting, or selecting evidence is not a request to defend an answer.
+- If requiresExplanation is true, include one separately scored free-response EXPLAIN item. Give the learner a specific event, fact, example, or result to explain. Do not use vague stand-alone questions such as "Why does this matter?" Other items may test other single operations only if they measure the same objective.
 - Supply context, data, conclusions, or candidate choices when needed so the learner only has to perform the one operation being tested.
 - Keep the actual task easy to locate. Put scenario facts first, then ask the one task plainly. Reading complexity must not exceed the skill being assessed.
 - Academic vocabulary that belongs to the lesson may remain, but do not wrap it in rubric-like phrases when plain language preserves the same target.
@@ -724,7 +732,7 @@ export async function POST(request) {
               return { ...item, id: slateIndependentItemKey(item),
                 ...(primaryConceptId && !selectedContext ? { conceptId: primaryConceptId } : {}) }
             })
-          const alignment = validateSlateTestAlignment({ lesson, liftoff: state, testItems })
+          const alignment = validateSlateTestAlignment({ lesson, liftoff: state, testItems, newTest: true })
           if (alignment.ok) {
             if (selectedContext) {
               const saved = await selectedContext.transact('approve', { state, plan: state.assessmentPlan, items: testItems, note: body.note })
