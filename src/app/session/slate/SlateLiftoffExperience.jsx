@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { takeLessonRefresh } from '@/app/session/lessonRefresh.mjs'
 import { useRouter } from 'next/navigation'
 import { createPortal } from 'react-dom'
 import { useSonomaKeyboard } from '@/app/components/SonomaKeyboard'
@@ -1336,6 +1337,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
     initializedRef.current = true
     let cancelled = false
 
+    const reloadLesson = Boolean(takeLessonRefresh())
     const openingProbe = beginLessonOpeningTelemetry('slate')
     async function initialize() {
       if (!learnerId || !lessonKey || !occurrenceId) {
@@ -1386,11 +1388,11 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
           return
         }
 
-        // Unlike the older Daily Review route, Liftoff used to restore immediately.
-        // Pause before starting a protected execution so a refresh offers the same choice.
+        // A refresh resumes through the protected path below. Only a normal
+        // return to a saved lesson offers Resume / Restart.
         let resumeDecision = 'resume'
         const hadResumeChoice = isResumableSlateLiftoffSnapshot(loadedSnapshot, { learnerId, lessonKey, occurrenceId })
-        if (hadResumeChoice) {
+        if (hadResumeChoice && !reloadLesson) {
           if (cancelled) return
           setResumeLessonTitle(String(loadedLesson.title || 'this Liftoff lesson'))
           setResumeChoiceBusy(false)

@@ -1,5 +1,7 @@
 'use client'
 import { Suspense, useState, useEffect, useRef, useCallback } from 'react'
+import { useLessonRefresh } from '@/app/session/useLessonRefresh'
+import { matchesWebbRefreshOwner } from '@/app/session/lessonRefresh.mjs'
 import { createPortal } from 'react-dom'
 import { useRouter, useSearchParams } from 'next/navigation'
 import WebbWritingStudio from './WebbWritingStudio'
@@ -290,6 +292,10 @@ function WebbPageInner() {
   const [settingsTab,        setSettingsTab]        = useState('settings') // 'settings' | 'article'
   const [offerResume,        setOfferResume]        = useState(false) // shown after lesson is selected, if a per-lesson snapshot exists
   const [resumeBusy,         setResumeBusy]         = useState(false)
+  const isLessonRefresh = useLessonRefresh()
+  const autoResumeAttemptedRef = useRef(false)
+  const [autoResumeEligible, setAutoResumeEligible] = useState(false)
+  const resumingAfterRefresh = isLessonRefresh && offerResume && autoResumeEligible && !pageError
   const [essayMode,          setEssayMode]         = useState(false) // finished essay view in the current Writing Studio
   const [writingAudioTarget, setWritingAudioTarget] = useState(null) // writing-only music control portal target
   const [essay,              setEssay]             = useState(null)  // deterministic assembly of accepted learner sentences
@@ -675,7 +681,7 @@ function WebbPageInner() {
     }
   }
 
-  async function handleResume() {
+  async function handleResume({ automatic = false } = {}) {
     if (resumeBusy) return
     setResumeBusy(true)
     const run = ++runGenerationRef.current
@@ -689,6 +695,14 @@ function WebbPageInner() {
       const key = snapKey(selectedLesson)
       const rawSaved = key ? JSON.parse(localStorage.getItem(key) || 'null') : null
       if (!rawSaved) { setOfferResume(false); return }
+      if (automatic && !matchesWebbRefreshOwner(rawSaved.refreshOwner, {
+        learnerId: routeLearnerId || learnerId,
+        lessonKey: selectedLesson?.lessonKey || selectedLesson?.lesson_id || selectedLesson?.id,
+        occurrenceId: routeOccurrenceId,
+      })) {
+        setAutoResumeEligible(false)
+        return
+      }
       const saved = migrateWebbSnapshot(rawSaved)
       if (!Array.isArray(saved.objectives) || !saved.objectives.length) {
         if (Object.keys(saved.acceptedSentences || {}).length || Object.keys(saved.objectiveEvidence || {}).length) {
@@ -880,6 +894,12 @@ function WebbPageInner() {
       }
     }
   }
+
+  useEffect(() => {
+    if (!resumingAfterRefresh || !selectedLesson || resumeBusy || autoResumeAttemptedRef.current) return
+    autoResumeAttemptedRef.current = true
+    void handleResume({ automatic: true })
+  }, [resumingAfterRefresh, selectedLesson, resumeBusy, handleResume])
 
   function handleRestartFromPrompt() {
     setOfferResume(false)
@@ -2489,6 +2509,11 @@ function WebbPageInner() {
       webbStage: requestedStage,
       pendingWritingReview,
       snapshotVersion: WEBB_SNAPSHOT_VERSION,
+      refreshOwner: canonicalSessionRef.current ? {
+        learnerId: canonicalSessionRef.current.learnerId,
+        lessonKey: canonicalSessionRef.current.lessonKey,
+        occurrenceId: canonicalSessionRef.current.occurrenceId,
+      } : null,
     }
     const key = snapKey(snapshot.selectedLesson)
     if (!key) return false
@@ -2621,10 +2646,15 @@ function WebbPageInner() {
   const selectLesson = useCallback(async (lesson, forceNew = false) => {
     if (!forceNew) {
       // Check for a per-lesson snapshot BEFORE starting the session.
-      // If one exists, show the resume/restart prompt instead.
+      // A bound snapshot can auto-resume on reload; otherwise offer a choice.
       const key = snapKey(lesson)
       const snap = key ? (() => { try { return JSON.parse(localStorage.getItem(key) || 'null') } catch { return null } })() : null
       if (snap?.chatMessages?.length) {
+        setAutoResumeEligible(matchesWebbRefreshOwner(snap.refreshOwner, {
+          learnerId: routeLearnerId || learnerId,
+          lessonKey: lesson?.lessonKey || lesson?.lesson_id || lesson?.id,
+          occurrenceId: routeOccurrenceId,
+        }))
         setSelectedLesson(lesson)
         setOfferResume(true)
         return
@@ -5207,8 +5237,10 @@ function WebbPageInner() {
               You were in the middle of{selectedLesson?.title ? <> <span style={{ color: '#e2e8f0', fontWeight: 600 }}>&ldquo;{selectedLesson.title}&rdquo;</span></> : ' a lesson'} with Mrs. Webb.<br/>
               {resumeBusy ? 'Restoring your lesson now…' : 'Would you like to pick up where you left off?'}
             </div>
+            {pageError ? <p role="alert" style={{ color: '#fca5a5', marginBottom: 12 }}>{pageError}</p> : null}
+            {resumingAfterRefresh ? <div role="status" style={{ color: '#94a3b8' }}>Resuming lesson...</div> : (
             <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
-              <button type="button" onClick={handleResume} disabled={resumeBusy}
+              <button type="button" onClick={() => handleResume()} disabled={resumeBusy}
                 style={{
                   flex: 1, background: '#0d9488', color: '#fff', border: 'none',
                   borderRadius: 10, padding: '11px 0', cursor: resumeBusy ? 'wait' : 'pointer',
@@ -5224,6 +5256,7 @@ function WebbPageInner() {
                 }}
               >↺ Restart</button>
             </div>
+            )}
           </div>
         </div>,
         document.body

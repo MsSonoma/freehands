@@ -30,13 +30,13 @@ function savedLiftoff(phase = 'active') {
   }
 }
 
-test('refresh offers a resume choice during Liftoff teaching and the independent test', () => {
+test('Liftoff teaching and independent test snapshots are resumable', () => {
   assert.equal(isResumableSlateLiftoffSnapshot(savedLiftoff('active'), identity), true)
   assert.equal(isResumableSlateLiftoffSnapshot(savedLiftoff('test'), identity), true)
   assert.equal(isResumableSlateLiftoffSnapshot(savedLiftoff('worksheet'), identity), true)
 })
 
-test('refresh never offers another learner, lesson, occurrence, or teacher snapshot', () => {
+test('Liftoff never resumes another learner, lesson, occurrence, or teacher snapshot', () => {
   const saved = savedLiftoff()
   assert.equal(isResumableSlateLiftoffSnapshot(null, identity), false)
   assert.equal(isResumableSlateLiftoffSnapshot(saved, { ...identity, learnerId: 'another-learner' }), false)
@@ -55,6 +55,7 @@ test('Liftoff waits for an explicit choice and protects progress until Restart i
   const bindAt = page.indexOf('snapshotService.bindExecutionOwner')
   const deleteAt = page.indexOf('await snapshotService.deleteSnapshot({ confirmExecutionOwner: true })')
   assert.ok(waitAt >= 0 && waitAt < beginAt, 'Resume / Restart must precede protected session startup')
+  assert.match(page, /if \(hadResumeChoice && !reloadLesson\)/)
   assert.ok(bindAt > beginAt && deleteAt > bindAt, 'Restart must delete after protected ownership binding')
   assert.match(page, /resumeDecision !== 'restart' && restoreLiftoffSnapshot/)
   assert.match(page, /if \(!cleared\?\.ok \|\| snapshotService\.writesFenced\)/)

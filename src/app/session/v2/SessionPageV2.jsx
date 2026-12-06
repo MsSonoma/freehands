@@ -18,6 +18,7 @@
  */
 
 import { Suspense, useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useLessonRefresh } from '@/app/session/useLessonRefresh'
 import { useSearchParams, useRouter } from 'next/navigation';
 import jsPDF from 'jspdf';
 import { getSupabaseClient } from '@/app/lib/supabaseClient';
@@ -8420,24 +8421,28 @@ function SessionPageV2Inner() {
   }, [startSession]);
 
   // Fresh authorized lessons begin once the lesson, learner, audio, and persisted
-  // checkpoint are ready. Saved progress retains the explicit Resume/Start Over choice.
+  // checkpoint are ready. A reload takes the same path as the Resume button;
+  // a normal return to the lesson still keeps Resume/Start Over.
   const autoStartedLessonRef = useRef(null);
+  const isLessonRefresh = useLessonRefresh();
   useEffect(() => {
     if (executionAuthorization !== 'allowed' || !lessonData || !learnerProfile ||
         !browserSessionId || !lessonKey || !snapshotLoaded || !audioReady ||
         !orchestratorRef.current || currentPhase !== 'idle' || !!startSessionError ||
         !!error || showTakeoverDialog || startSessionLoading ||
-        executionFencedRef.current || (resumePhase && resumePhase !== 'idle')) return;
+        executionFencedRef.current) return;
+    const hasResume = Boolean(resumePhase && resumePhase !== 'idle');
+    if (hasResume && !isLessonRefresh) return;
 
     const identity = `${learnerProfile.id || 'demo'}:${lessonKey}:${authorizedOccurrenceId || ''}`;
     if (autoStartedLessonRef.current === identity) return;
     lessonOpeningProbeRef.current?.cancel();
-    lessonOpeningProbeRef.current = subjectParam === 'demo' ? null : beginLessonOpeningTelemetry('sonoma', { directAt: lessonMountTimeRef.current });
+    lessonOpeningProbeRef.current = hasResume || subjectParam === 'demo' ? null : beginLessonOpeningTelemetry('sonoma', { directAt: lessonMountTimeRef.current });
     autoStartedLessonRef.current = identity;
     void handleStartSessionClick();
   }, [executionAuthorization, lessonData, learnerProfile, browserSessionId, lessonKey,
       snapshotLoaded, audioReady, currentPhase, startSessionError, error, showTakeoverDialog,
-      startSessionLoading, resumePhase, authorizedOccurrenceId, handleStartSessionClick, subjectParam]);
+      startSessionLoading, resumePhase, authorizedOccurrenceId, handleStartSessionClick, subjectParam, isLessonRefresh]);
 
   const canShowDiscussionAwardNotice = Boolean(newlyCompletedDiscussionObj &&
     ['awaiting-next', 'awaiting-facilitator-next', 'chatting', 'reply-unavailable', 'awaiting-objective-ack'].includes(discussionState) &&
@@ -10706,7 +10711,9 @@ function SessionPageV2Inner() {
             // Keep recovery controls hidden during the play-expiry countdown.
             if (showPlayTimeExpired) return null;
 
-            const offerResume = !!snapshotLoaded && !!resumePhase && resumePhase !== 'idle';
+            const hasResume = !!snapshotLoaded && !!resumePhase && resumePhase !== 'idle';
+            const resumingRefresh = hasResume && isLessonRefresh && !startSessionError;
+            const offerResume = hasResume && !resumingRefresh;
             
             const ctaStyle = {
               background: '#c7442e',
@@ -10772,7 +10779,7 @@ function SessionPageV2Inner() {
                       </button>
                     ) : (
                       <span role="status" style={{ color: '#4b5563', fontWeight: 600 }}>
-                        {!snapshotLoaded ? 'Loading session...' : !audioReady ? 'Preparing audio...' : 'Preparing lesson...'}
+                        {resumingRefresh ? 'Resuming lesson...' : !snapshotLoaded ? 'Loading session...' : !audioReady ? 'Preparing audio...' : 'Preparing lesson...'}
                       </span>
                     )
                   )

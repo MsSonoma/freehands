@@ -27,7 +27,7 @@ function assertOrdered(source, markers) {
 test('passive initialization waits for authorized, loaded lesson before canonical tracking', () => {
   assert.match(sessionPage, /useSessionTracking\(\s*learnerProfile\?\.id \|\| null,\s*goldenKeyLessonKey \|\| null,\s*false,/)
   assert.match(sessionPage, /executionAuthorization !== 'allowed'[\s\S]{0,500}!snapshotLoaded \|\| !audioReady/)
-  assert.match(sessionPage, /\(resumePhase && resumePhase !== 'idle'\)\) return/)
+  assert.match(sessionPage, /if \(hasResume && !isLessonRefresh\) return/)
   assert.match(sessionPage, /autoStartedLessonRef\.current === identity/)
 
   const snapshotInitialization = between(
