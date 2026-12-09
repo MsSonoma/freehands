@@ -42,7 +42,7 @@ import { startFollowUp, updateReviewTeacherPreference } from '@/app/lib/followUp
 import { REVIEW_TEACHER_SELECTION_IDS, REVIEW_TEACHERS, normalizeReviewTeacherSelection } from '@/app/lib/reviewTeacher.js'
 import { buildLessonGeneratorReviewHref, buildLessonWorkflowReturnHref } from '@/app/lib/facilitatorLessonWorkflow.mjs'
 import styles from './syllabus/syllabus.module.css'
-import { instructionalForecastMode, instructionalForecastWindow } from '@/app/lib/syllabus/forecastWindow.mjs'
+import { AUTOMATIC_FORECAST_KEY, automaticForecastEnabled, instructionalForecastMode, instructionalForecastWindow } from '@/app/lib/syllabus/forecastWindow.mjs'
 
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
 const DAY_LABELS = Object.fromEntries(DAYS.map((day) => [day, day[0].toUpperCase() + day.slice(1)]))
@@ -126,6 +126,9 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
   const [failedLessonDate, setFailedLessonDate] = useState('')
   const [forecastError, setForecastError] = useState('')
   const [forecastBusy, setForecastBusy] = useState(false)
+  const [automaticForecast, setAutomaticForecast] = useState(null)
+  const [forecastPreferenceSaving, setForecastPreferenceSaving] = useState(false)
+  const [forecastPreferenceError, setForecastPreferenceError] = useState('')
   const [materializingLineage, setMaterializingLineage] = useState('')
   const [recoveryRequiredLineages, setRecoveryRequiredLineages] = useState(() => new Set())
   const [draft, setDraft] = useState(null)
@@ -185,7 +188,7 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
   const currentTargetForecastWeek = startOfSyllabusWeek(selectedWeekStart || syllabus?.resolved_today)
   const proposalForecastTargetWeek = startOfSyllabusWeek(learningProposal?.target_week_start || currentTargetForecastWeek)
   const forecastWindow = instructionalForecastWindow(syllabus?.resolved_today, proposalForecastTargetWeek)
-  const forecastMode = instructionalForecastMode(syllabus?.resolved_today, currentTargetForecastWeek)
+  const forecastMode = instructionalForecastMode(syllabus?.resolved_today, currentTargetForecastWeek, { automaticEnabled: automaticForecast === true })
   forecastViewIdentity.current = buildForecastViewIdentity({
     learnerId,
     activeRevisionId: syllabus?.active_revision?.id,
@@ -236,14 +239,36 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
   useEffect(() => {
     if (!isAuthenticated) {
       setToken('')
+      setAutomaticForecast(null)
       return undefined
     }
     const supabase = getSupabaseClient()
     if (!supabase) return undefined
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      setToken(session?.access_token || '')
+    let cancelled = false
+    let preferenceRevision = 0
+    void supabase.auth.getUser().then(({ data, error: authError }) => {
+      if (cancelled || preferenceRevision !== 0) return
+      if (authError || !data?.user) {
+        setForecastPreferenceError('Could not read the automatic forecast setting. Reload to try again.')
+        return
+      }
+      setAutomaticForecast(automaticForecastEnabled(data.user.user_metadata))
+    }).catch(() => {
+      if (!cancelled && preferenceRevision === 0) setForecastPreferenceError('Could not read the automatic forecast setting. Reload to try again.')
     })
-    return () => { data?.subscription?.unsubscribe?.() }
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      setToken(session?.access_token || '')
+      if (event === 'USER_UPDATED' && session?.user) {
+        preferenceRevision++
+        setForecastPreferenceError('')
+        setAutomaticForecast(automaticForecastEnabled(session.user.user_metadata))
+      }
+      if (event === 'SIGNED_OUT') {
+        preferenceRevision++
+        setAutomaticForecast(null)
+      }
+    })
+    return () => { cancelled = true; data?.subscription?.unsubscribe?.() }
   }, [isAuthenticated])
 
   function applySyllabusSnapshot(snapshot, id = learnerId) {
@@ -394,7 +419,7 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
   }, [historyNeeded, historyReady, historyError, syllabus?.has_active_syllabus, queueSyllabusRefresh])
 
   useEffect(() => {
-    if (!syllabusHydrated || materializingLineage || replacingLineage || working) return undefined
+    if (!syllabusHydrated || materializingLineage || replacingLineage || working || forecastPreferenceSaving) return undefined
     const activeId = syllabus?.active_revision?.id
     if (!activeId || !currentTargetForecastWeek || forecastMode !== 'automatic' || !planningAccess.can_change_intent) return undefined
     const identity = buildAutomaticForecastAttemptIdentity({
@@ -410,7 +435,7 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
       void createLearningForecast({ automatic: true, targetWeekStart: currentTargetForecastWeek })
     })()
     return () => { cancelled = true }
-  }, [forecastRefreshSequence, syllabus?.active_revision?.id, syllabus?.resolved_today, learnerId, planningAccess.can_change_intent, syllabusHydrated, materializingLineage, replacingLineage, working, currentTargetForecastWeek, forecastMode]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [forecastRefreshSequence, syllabus?.active_revision?.id, syllabus?.resolved_today, learnerId, planningAccess.can_change_intent, syllabusHydrated, materializingLineage, replacingLineage, working, currentTargetForecastWeek, forecastMode, forecastPreferenceSaving]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!inlineModalOpen) return undefined
@@ -478,7 +503,24 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
     }
   }
 
+  async function saveAutomaticForecast(enabled) {
+    if (!planningAccess.can_change_intent || forecastPreferenceSaving || automaticForecast === null) return
+    setForecastPreferenceSaving(true)
+    setForecastPreferenceError('')
+    try {
+      const { data, error: saveError } = await getSupabaseClient().auth.updateUser({ data: { [AUTOMATIC_FORECAST_KEY]: enabled } })
+      if (saveError || !data?.user) throw new Error('Could not save the forecast setting. Try again.')
+      forecastAttempt.current = ''
+      setAutomaticForecast(automaticForecastEnabled(data.user.user_metadata))
+    } catch (cause) {
+      setForecastPreferenceError(cause.message || 'Could not save the forecast setting. Try again.')
+    } finally {
+      setForecastPreferenceSaving(false)
+    }
+  }
+
   async function createLearningForecast({ automatic = false, targetWeekStart = currentTargetForecastWeek } = {}) {
+    if (automatic && (automaticForecast !== true || forecastPreferenceSaving)) return
     if (!syllabusHydrated || !planningAccess.can_change_intent || !token || !syllabus?.active_revision?.id || forecastBusy) return
     const requestIdentity = forecastViewIdentity.current
     const requestSequence = ++forecastRequestSequence.current
@@ -1210,6 +1252,10 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
               proposedForecastTargetWeek={proposalForecastTargetWeek}
               forecastWindowEnd={forecastWindow.end}
               forecastBusy={forecastBusy}
+              automaticForecast={automaticForecast}
+              forecastPreferenceSaving={forecastPreferenceSaving}
+              forecastPreferenceError={forecastPreferenceError}
+              onAutomaticForecastChange={planningAccess.can_change_intent && syllabusHydrated && automaticForecast !== null ? saveAutomaticForecast : null}
               forecastError={forecastError}
               forecastMessage={learningMessage}
               onRetryForecast={planningAccess.can_change_intent && syllabusHydrated ? () => void createLearningForecast({ targetWeekStart: currentTargetForecastWeek }) : null}

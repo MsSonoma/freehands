@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server.js'
 import { loadLessonForFollowUp } from '../../../lib/masteryEvidence/followUps.server.js'
+import { automaticForecastEnabled } from '../../../lib/syllabus/forecastWindow.mjs'
 import { loadSyllabusAccess, requireSyllabusFuturePlanning } from '../../../lib/syllabus/entitlements.server.mjs'
 import { createLearningForecastProposal } from '../../../lib/syllabus/learningForecast.server.mjs'
 import { generateInstructionalForecastItems } from '../../../lib/syllabus/learningForecastModel.server.mjs'
@@ -20,6 +21,9 @@ export async function POST(request, deps = {}) {
     const repository = deps.repository || createSyllabusRepository(context.admin)
     const access = deps.syllabusAccess || await loadSyllabusAccess(context.admin, context.user.id)
     requireSyllabusFuturePlanning(access)
+    if (body?.automatic === true && !automaticForecastEnabled(context.user.user_metadata)) {
+      return NextResponse.json({ ok: true, kind: 'no_action', message: 'Automatic forecasting is off.' })
+    }
     const result = await createLearningForecastProposal({
       repository,
       admin: context.admin,

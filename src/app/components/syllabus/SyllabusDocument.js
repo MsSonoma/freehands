@@ -195,6 +195,10 @@ export default function SyllabusDocument({
   onRetryForecast = null,
   onForecastWeek = null,
   forecastBusy = false,
+  automaticForecast = true,
+  onAutomaticForecastChange = null,
+  forecastPreferenceSaving = false,
+  forecastPreferenceError = '',
   forecastError = '',
   forecastMessage = '',
   materializingForecastLineage = '',
@@ -357,7 +361,7 @@ export default function SyllabusDocument({
   }, [focusLessonKey, focusOccurrenceId, focusPlannedDate, openFocusedLesson, learnerId, lessonState, onSelectLesson, planningProjection.items, role, startedOccurrenceIds, today, week.week_start])
   useEffect(() => { onWeekChange?.(week.week_start, week.state) }, [onWeekChange, week.week_start, week.state])
   const copy = STATE_COPY[week.state]
-  const selectedForecastMode = instructionalForecastMode(today, week.week_start)
+  const selectedForecastMode = instructionalForecastMode(today, week.week_start, { automaticEnabled: automaticForecast === true })
   const weekRangeLabel = `${prettyDate(week.days[0]?.date || week.week_start, { month: 'short', day: 'numeric' })} - ${prettyDate(week.days.at(-1)?.date || week.week_start, { month: 'short', day: 'numeric', year: 'numeric' })}`
   const move = (action) => setSelectedWeekStart((weekStart) => moveSyllabusWeek(weekStart, action, today))
   return (
@@ -371,10 +375,12 @@ export default function SyllabusDocument({
           {typeof onOpenLearners === 'function' && <div className={styles.changeLearnerControl}>
             <button type="button" className={styles.changeLearnerButton} aria-haspopup="dialog" onClick={onOpenLearners}>Learners</button>
           </div>}
+          {onAutomaticForecastChange && <button type="button" role="switch" aria-label="Automatic forecast" aria-checked={automaticForecast === true} className={styles.planDetailsButton} disabled={forecastPreferenceSaving} onClick={() => onAutomaticForecastChange(!automaticForecast)}>Automatic forecast: {automaticForecast ? 'On' : 'Off'}</button>}
           {showPlanDetails && <button type="button" className={styles.planDetailsButton} disabled={!onEditSection} onClick={onEditSection ? () => onEditSection('plan_details') : undefined}>Plan details</button>}
         </div>}
       </header>
 
+      {forecastPreferenceError && role === 'facilitator' && <p role="alert">{forecastPreferenceError}</p>}
       {reviewProjectionStatus === 'pending' && <p role="status" style={{ fontSize: 13, color: '#655d54' }}>Checking review readiness...</p>}
       {reviewProjectionStatus === 'unavailable' && <p role="status" style={{ fontSize: 13, color: '#655d54' }}>Review status is temporarily unavailable. Lessons are still shown.</p>}
       {historyLoading && <p role="status" style={{ fontSize: 13, color: '#655d54' }}>Loading older syllabus details...</p>}
@@ -392,7 +398,7 @@ export default function SyllabusDocument({
             <p className={styles.stateLabel}>{copy.eyebrow}</p>
             <h3>{copy.title}</h3>
           </div>
-          <div className={styles.weekHeaderActions}><time dateTime={week.week_start}>{weekRangeLabel}</time>{role === 'facilitator' && <button type="button" className={styles.viewToggleButton} onClick={openMonthView}>Month view</button>}{role === 'facilitator' && selectedForecastMode === 'manual' && onForecastWeek && <button type="button" className={styles.forecastButton} disabled={forecastBusy} onClick={() => onForecastWeek(week.week_start)}>Forecast</button>}</div>
+          <div className={styles.weekHeaderActions}><time dateTime={week.week_start}>{weekRangeLabel}</time>{role === 'facilitator' && <button type="button" className={styles.viewToggleButton} onClick={openMonthView}>Month view</button>}{role === 'facilitator' && selectedForecastMode === 'manual' && onForecastWeek && <button type="button" className={styles.forecastButton} disabled={forecastBusy || forecastPreferenceSaving} onClick={() => onForecastWeek(week.week_start)}>Forecast</button>}</div>
         </header>
         {isForecastWeek && role === 'facilitator' && <div className={styles.forecastIntro}>
           <span>Grey lessons are Ms. Sonoma&apos;s suggestions for open dates in the coming seven days. Open a suggestion to generate it, change it, or create your own lesson.</span>

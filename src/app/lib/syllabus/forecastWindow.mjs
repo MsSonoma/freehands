@@ -8,11 +8,18 @@ export function instructionalForecastWindow(today, targetWeekStart = '') {
   return { start, end: addSyllabusDays(start, 6) }
 }
 
-export function instructionalForecastMode(today, targetWeekStart) {
+// A user preference only, never a source of authorization.
+export const AUTOMATIC_FORECAST_KEY = 'syllabus_automatic_forecast'
+
+export function automaticForecastEnabled(metadata) {
+  return metadata?.[AUTOMATIC_FORECAST_KEY] !== false
+}
+
+export function instructionalForecastMode(today, targetWeekStart, { automaticEnabled = true } = {}) {
   const currentWeek = startOfSyllabusWeek(today)
   const targetWeek = startOfSyllabusWeek(targetWeekStart)
   if (!currentWeek || !targetWeek) return 'none'
   if (targetWeek < currentWeek) return 'past'
-  if (targetWeek <= addSyllabusDays(currentWeek, 7)) return 'automatic'
+  if (automaticEnabled && targetWeek <= addSyllabusDays(currentWeek, 7)) return 'automatic'
   return 'manual'
 }
