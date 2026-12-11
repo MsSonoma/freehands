@@ -1,9 +1,8 @@
 "use client";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 
 import { isTouchLikeDevice } from "../session/hooks/useTypingViewport";
-import WebbDictationButton from "../session/webb/WebbDictationButton";
 import { insertDictationAtSelection } from "./sonomaDictationInsertion.mjs";
 import { isTranscriptTapGesture } from "./sonomaTranscriptGesture.mjs";
 import dockStyles from "./SonomaKeyboardDock.module.css";
@@ -16,6 +15,14 @@ import {
   isShortSpaceTap,
   trackpadCaretFromDrag,
 } from "./sonomaSpaceTrackpad.mjs";
+
+// The shared shell and secure PIN pad do not need speech recording code.
+const WebbDictationButton = lazy(() => import("../session/webb/WebbDictationButton")
+  .catch(() => ({ default: DictationUnavailable })));
+
+function DictationUnavailable() {
+  return <span role="status" style={{fontSize:10, textAlign:"center"}}>Voice input unavailable</span>;
+}
 
 const KeyboardContext = createContext(null);
 const rows = {
@@ -542,7 +549,9 @@ export function SonomaKeyboardProvider({ children }) {
               ))}
               {layout !== "pin" && rowIndex === (rows[layout] || rows.text).length - 1 && (
                 <span style={{display:"inline-flex", flex:"0 0 44px", height:44, alignItems:"center", justifyContent:"center", minWidth:0}} onPointerDown={(event) => event.preventDefault()}>
-                  <WebbDictationButton onBeforeRecord={prepareDictation} onTranscript={applyDictation} />
+                  <Suspense fallback={<span role="status" style={{fontSize:10, textAlign:"center"}}>Loading voice input</span>}>
+                    <WebbDictationButton onBeforeRecord={prepareDictation} onTranscript={applyDictation} />
+                  </Suspense>
                 </span>
               )}
             </div>

@@ -76,3 +76,8 @@ public/media/ms-sonoma.mp4
 /.tmp-*
 /.vercel-*.json
 /.vercel-*.txt
+
+# Generated build output and component scratch export
+/build_log.txt
+/build_output.txt
+/temp_components.txt

@@ -32,7 +32,7 @@ test('dictation respects sentence punctuation and empty audio results', () => {
 });
 
 test('shared keyboard microphone reuses STT, tracks field identity, and does not submit', () => {
-  assert.match(keyboard, /import WebbDictationButton from/);
+  assert.match(keyboard, /lazy\(\(\) => import\(.*WebbDictationButton/);
   assert.match(keyboard, /<WebbDictationButton/);
   assert.match(keyboard, /onBeforeRecord=\{prepareDictation\}/);
   assert.match(keyboard, /onTranscript=\{applyDictation\}/);

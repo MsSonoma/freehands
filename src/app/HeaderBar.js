@@ -18,6 +18,7 @@ const FACILITATOR_MENU_ITEMS = Object.freeze([
 ]);
 export default function HeaderBar() {
 	const pathname = usePathname() || '/';
+	const headerVisible = !['/session/slate', '/session/webb', '/play'].some(prefix => pathname.startsWith(prefix));
 	const sonomaKeyboard = useSonomaKeyboard();
 	const router = useRouter();
 	// Reserved left/right widths; keep smaller on session so center gets more space
@@ -292,6 +293,8 @@ export default function HeaderBar() {
 	const [facilitatorName, setFacilitatorName] = useState('');
 
 	useEffect(() => {
+		if (!headerVisible) return undefined;
+		setFacilitatorName('');
 		let cancelled = false;
 		let authSub = null;
 		(async () => {
@@ -319,9 +322,11 @@ export default function HeaderBar() {
 					}
 					if (!cancelled && name) setFacilitatorName(name);
 				}
-				// Subscribe to auth changes to keep header in sync
-				const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => {
+				// The initial auth event usually repeats the session we just loaded.
+				if (cancelled) return;
+				const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
 					const u = s?.user;
+					if (event === 'INITIAL_SESSION' && u?.id === user?.id) return;
 					if (!u) { if (!cancelled) setFacilitatorName(''); return; }
 					(async () => {
 						let name = '';
@@ -349,7 +354,7 @@ export default function HeaderBar() {
 			cancelled = true;
 			try { authSub?.unsubscribe?.(); } catch {}
 		};
-	}, []);
+	}, [headerVisible]);
 
 	// React to cross-page profile name updates
 	useEffect(() => {
@@ -501,9 +506,7 @@ export default function HeaderBar() {
 		};
 
 		// Mr. Slate, Mrs. Webb, and the discreet play portal use their own full-page shells.
-		if (pathname.startsWith('/session/slate')) return null;
-		if (pathname.startsWith('/session/webb')) return null;
-		if (pathname.startsWith('/play')) return null;
+		if (!headerVisible) return null;
 
 		return (
 			<>
