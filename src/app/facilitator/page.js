@@ -204,42 +204,6 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
   const inlineModalOpen = Boolean(slateScheduler)
 
   useEffect(() => {
-    if (!isAuthenticated) return
-    let cancelled = false
-    ;(async () => {
-      try {
-        const supabase = getSupabaseClient()
-        const [{ data: { session } }, items] = await Promise.all([supabase.auth.getSession(), listLearners()])
-        if (cancelled) return
-        const safeItems = Array.isArray(items) ? items.filter((item) => /^[0-9a-f-]{36}$/i.test(String(item.id))) : []
-        const remembered = typeof window !== 'undefined' ? localStorage.getItem('learner_id') : ''
-        const initialEmbeddedHref = initialEmbeddedHrefRef.current
-        const returnParams = typeof window !== 'undefined' ? new URLSearchParams(initialEmbeddedHref ? new URL(initialEmbeddedHref, window.location.origin).search : window.location.search) : new URLSearchParams()
-        const requestedLearner = returnParams.get('learnerId') || ''
-        const returnDate = returnParams.get('date') || ''
-        const preferredLearner = safeItems.some((item) => String(item.id) === String(requestedLearner)) ? requestedLearner : remembered
-        if (returnDate) setSelectedWeekStart(startOfSyllabusWeek(returnDate))
-        setInitialSyllabusView(returnParams.get('view') === 'month' ? 'month' : 'week')
-        setLearnersOverlayOpen(returnParams.get('overlay') === 'learners')
-        setShowPortfolio(returnParams.get('portfolio') === '1')
-        setReturnFocus({ plannedDate: returnDate, lessonKey: returnParams.get('lessonKey') || '', occurrenceId: returnParams.get('occurrenceId') || '', open: returnParams.get('review') !== 'complete' })
-        setToken(session?.access_token || '')
-        setLearners(safeItems)
-        setLearnerId(safeItems.some((item) => String(item.id) === String(preferredLearner)) ? preferredLearner : (safeItems[0]?.id || ''))
-        if (session?.user) {
-          const { data: profile } = await supabase.from('profiles').select('plan_tier,subscription_tier').eq('id', session.user.id).maybeSingle()
-          if (!cancelled) setPlanTier(resolveEffectiveTier(profile?.subscription_tier, profile?.plan_tier))
-        }
-      } catch (cause) {
-        if (!cancelled) setError(cause.message || 'Could not load learners')
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    })()
-    return () => { cancelled = true }
-  }, [isAuthenticated])
-
-  useEffect(() => {
     if (!isAuthenticated) {
       setToken('')
       setAutomaticForecast(null)
@@ -248,8 +212,11 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
     const supabase = getSupabaseClient()
     if (!supabase) return undefined
     let cancelled = false
+    let signedOut = false
     let preferenceRevision = 0
-    void supabase.auth.getUser().then(({ data, error: authError }) => {
+    // Share one server-verified identity only for this dashboard startup.
+    const verifiedUserRequest = supabase.auth.getUser()
+    void verifiedUserRequest.then(({ data, error: authError }) => {
       if (cancelled || preferenceRevision !== 0) return
       if (authError || !data?.user) {
         setForecastPreferenceError('Could not read the automatic forecast setting. Reload to try again.')
@@ -267,10 +234,46 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
         setAutomaticForecast(automaticForecastEnabled(session.user.user_metadata))
       }
       if (event === 'SIGNED_OUT') {
+        signedOut = true
         preferenceRevision++
+        setLearners([])
+        setLearnerId('')
+        setSyllabus(null)
         setAutomaticForecast(null)
       }
     })
+    ;(async () => {
+      try {
+        const [{ data: { session } }, items] = await Promise.all([
+          supabase.auth.getSession(), listLearners({ verifiedUserRequest }),
+        ])
+        if (cancelled || signedOut) return
+        const safeItems = Array.isArray(items) ? items.filter((item) => /^[0-9a-f-]{36}$/i.test(String(item.id))) : []
+        const remembered = typeof window !== 'undefined' ? localStorage.getItem('learner_id') : ''
+        const initialEmbeddedHref = initialEmbeddedHrefRef.current
+        const returnParams = typeof window !== 'undefined' ? new URLSearchParams(initialEmbeddedHref ? new URL(initialEmbeddedHref, window.location.origin).search : window.location.search) : new URLSearchParams()
+        const requestedLearner = returnParams.get('learnerId') || ''
+        const returnDate = returnParams.get('date') || ''
+        const preferredLearner = safeItems.some((item) => String(item.id) === String(requestedLearner)) ? requestedLearner : remembered
+        if (returnDate) setSelectedWeekStart(startOfSyllabusWeek(returnDate))
+        setInitialSyllabusView(returnParams.get('view') === 'month' ? 'month' : 'week')
+        setLearnersOverlayOpen(returnParams.get('overlay') === 'learners')
+        setShowPortfolio(returnParams.get('portfolio') === '1')
+        setReturnFocus({ plannedDate: returnDate, lessonKey: returnParams.get('lessonKey') || '', occurrenceId: returnParams.get('occurrenceId') || '', open: returnParams.get('review') !== 'complete' })
+        setToken(session?.access_token || '')
+        setLearners(safeItems)
+        setLearnerId(safeItems.some((item) => String(item.id) === String(preferredLearner)) ? preferredLearner : (safeItems[0]?.id || ''))
+        if (session?.user) {
+          const { data: profile } = await supabase.from('profiles').select('plan_tier,subscription_tier').eq('id', session.user.id).maybeSingle()
+          if (!cancelled && !signedOut) setPlanTier(resolveEffectiveTier(profile?.subscription_tier, profile?.plan_tier))
+        }
+      } catch (cause) {
+        if (!cancelled && !signedOut) setError(cause.message || 'Could not load learners')
+      } finally {
+        if (!cancelled && !signedOut) setLoading(false)
+      }
+    })()
+
     return () => { cancelled = true; data?.subscription?.unsubscribe?.() }
   }, [isAuthenticated])
 

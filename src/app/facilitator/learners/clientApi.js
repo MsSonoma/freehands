@@ -85,11 +85,12 @@ function writeLocal(list) {
   localStorage.setItem(LS_KEY, JSON.stringify(sanitized));
 }
 
-export async function listLearners() {
+export async function listLearners({ verifiedUserRequest } = {}) {
   const supabase = getSupabaseClient();
   if (supabase && hasSupabaseEnv()) {
     if (supabaseLearnersMode === 'disabled') return readLocal();
-    const { data: userData, error: userErr } = await supabase.auth.getUser();
+    // Only a caller concurrently performing getUser may share that request.
+    const { data: userData, error: userErr } = await (verifiedUserRequest ?? supabase.auth.getUser());
     // If there's no session (user not logged in), clear local cache and return empty
     if (userErr || !userData?.user?.id) {
       // Clear any cached learners from previous sessions
