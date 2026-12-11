@@ -12,25 +12,27 @@ async function token() {
   return data?.session?.access_token || ''
 }
 
-export async function webbMediaRequest(body) {
+export async function webbMediaRequest(body, { signal } = {}) {
   const credential = await token()
+  if (signal?.aborted) throw new DOMException('Media request aborted', 'AbortError')
   if (!credential) throw new Error('Sign in to use facilitator media approvals.')
   const response = await fetch('/api/webb-media', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + credential },
-    body: JSON.stringify(body),
+    body: JSON.stringify(body), signal,
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(data.error || 'Media request failed.')
   return data
 }
 
-export async function webbMediaList(learnerId, lessonKey) {
+export async function webbMediaList(learnerId, lessonKey, { signal } = {}) {
   const credential = await token()
+  if (signal?.aborted) throw new DOMException('Media request aborted', 'AbortError')
   if (!credential) throw new Error('Sign in to load lesson media.')
   const query = new URLSearchParams({ learnerId: String(learnerId || ''), lessonKey: String(lessonKey || '') })
   const response = await fetch('/api/webb-media?' + query, {
-    headers: { Authorization: 'Bearer ' + credential }, cache: 'no-store',
+    headers: { Authorization: 'Bearer ' + credential }, cache: 'no-store', signal,
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(data.error || 'Unable to load lesson media.')

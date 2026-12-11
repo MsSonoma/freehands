@@ -12,6 +12,7 @@ import { isMicrophoneCapturing } from '../utils/microphoneSession'
 import WebbPlayBreakOverlay from './WebbPlayBreakOverlay'
 import { WebbVideoSearch } from './WebbPlayMedia'
 import { webbMediaList, webbMediaRequest } from '@/app/components/syllabus/WebbMediaApprovalPanel'
+import { createWebbMediaPoller, needsFastWebbMediaChecks } from '@/app/lib/webbMediaPolling.mjs'
 import { approvedWebbMedia, workVideoChoices, videoEmbedUrl } from '@/app/lib/webbMedia.mjs'
 import TimerControlOverlay from '../components/TimerControlOverlay'
 import { shouldAutoFocusTextInput } from '../hooks/useTypingViewport'
@@ -859,7 +860,6 @@ function WebbPageInner() {
       setOfferResume(false)
       const resumeLk = selectedLesson?.lessonKey || selectedLesson?.lesson_id || selectedLesson?.id
       try { if (resumeLk) sessionStorage.setItem('webb_active_lesson_key', resumeLk) } catch {}
-      preloadResources(selectedLesson)
       const history = saved.chatMessages || []
       const progress = webbObjectiveProgress(saved.objectives, restored)
       const restoredTarget = Number.isInteger(saved.objectiveTargetIndex) && progress.remainingIndices.includes(saved.objectiveTargetIndex)
@@ -2214,77 +2214,114 @@ function WebbPageInner() {
     }
   }
 
-  // ── Preload resources for lesson ──────────────────────────────────────
-  // Video and article are fetched in parallel but independently so each
-  // resolves as soon as it's ready (video ~3s, article ~4s).
-  // `objContext` is a hint string of remaining objectives used to shape the search.
-  // Facilitator approvals, not automatic ranking, determine what media can be used.
-  // This call retrieves only approved sources. Search never grants playback.
-  const preloadResources = useCallback((lesson) => {
-    const lessonKey = lesson?.lessonKey || lesson?.lesson_id || lesson?.id || ''
-    const id = routeLearnerId || learnerId
+  // One observer handles both the initial media list and approval changes.
+  // It never reads before lesson startup, exposes no database rows directly,
+  // and keeps the old cadence whenever material is approved or pending.
+  const mediaSyncRef = useRef(null)
+  const mediaObserverRef = useRef(null)
+  const mediaLearnerId = routeLearnerId || learnerId
+  const mediaRun = runGenerationRef.current
+  const mediaOverlayPriority = Boolean(videoSearchOpen || workVideoMenuOpen || activePlayBreak)
+  mediaSyncRef.current = {
+    rows: mediaRows, overlay: mediaOverlay, videoId: videoResource?.videoId,
+    articleId: articleResource?.sourceId, choosingMedia: mediaOverlayPriority,
+  }
+
+  useEffect(() => {
+    if (!mediaLearnerId || !currentWebbLessonKey || phase !== PHASE.CHATTING) return undefined
+    let hasList = false
+    let latestRows = []
+    let articleJob = null
+    let alive = true
+    const isCurrent = (signal) => alive && !signal?.aborted && runGenerationRef.current === mediaRun
+    const priority = () => {
+      const state = mediaSyncRef.current
+      poll.setFast(!hasList || needsFastWebbMediaChecks(latestRows, state)
+        || needsFastWebbMediaChecks(state?.rows))
+    }
+    const articleApproved = (id) => Boolean(id && latestRows.some(row => row.status === 'approved' && row.resource?.kind === 'article' && row.resource.id === id))
+    const currentVideoApproved = (id) => latestRows.some(row =>
+      row.status === 'approved' && row.work_allowed === true &&
+      row.resource?.kind === 'video' && row.resource.id === id)
+    const stopArticle = () => {
+      if (!articleJob) return
+      articleJob.controller.abort()
+      articleJob = null
+    }
+    const getArticle = (id) => {
+      if (articleJob?.id === id) return
+      stopArticle()
+      const job = { id, controller: new AbortController() }
+      articleJob = job
+      setArticleLoading(true)
+      // Retrieving article HTML must not block the next permission check.
+      void webbMediaRequest({
+        action: 'article', learnerId: mediaLearnerId, lessonKey: currentWebbLessonKey, id,
+      }, { signal: job.controller.signal }).then(result => {
+        if (!isCurrent(job.controller.signal) || articleJob !== job || !articleApproved(id) || !result.article?.html) return
+        setArticleResource(previous => articleApproved(previous?.sourceId) ? previous : result.article)
+        setArticleKey(previous => previous + 1)
+      }).catch(cause => {
+        if (isCurrent(job.controller.signal) && articleApproved(id)) setMediaApprovalError(cause.message || 'Approved article could not be loaded.')
+      }).finally(() => {
+        if (articleJob !== job) return
+        articleJob = null
+        if (isCurrent(job.controller.signal)) setArticleLoading(false)
+      })
+    }
+    const sync = async (signal) => {
+      try {
+        const rows = await webbMediaList(mediaLearnerId, currentWebbLessonKey, { signal })
+        if (!isCurrent(signal)) return
+        hasList = true
+        latestRows = Array.isArray(rows) ? rows : []
+        setMediaRows(previous => JSON.stringify(previous) === JSON.stringify(latestRows) ? previous : latestRows)
+        const { videoId, articleId } = mediaSyncRef.current
+        if (videoId && !currentVideoApproved(videoId)) {
+          setMediaOverlay(current => current === 'video' ? null : current)
+          setVideoResource(current => current?.videoId === videoId ? null : current)
+        }
+        if (articleId && !articleApproved(articleId)) {
+          setArticleResource(current => current?.sourceId === articleId ? null : current)
+        }
+        if (articleJob && !articleApproved(articleJob.id)) {
+          stopArticle()
+          setArticleLoading(false)
+        }
+        const firstArticle = approvedWebbMedia(latestRows, 'article')[0]
+        if (firstArticle && !articleApproved(articleId)) getArticle(firstArticle.id)
+        setMediaApprovalError('')
+        priority()
+      } catch (cause) {
+        if (isCurrent(signal)) setMediaApprovalError(cause.message || 'Media approvals could not be refreshed.')
+      }
+    }
+    const poll = createWebbMediaPoller({ refresh: sync })
+    mediaObserverRef.current = { priority }
     setVideoResource(null)
     setArticleResource(null)
     setMediaRows([])
     setVideoLoading(false)
     setArticleLoading(false)
-    if (!id || !lessonKey) return
-    let active = true
-    const load = async () => {
-      try {
-        const rows = await webbMediaList(id, lessonKey)
-        if (!active) return
-        setMediaRows(rows)
-        const approvedArticle = approvedWebbMedia(rows, 'article')[0]
-        if (approvedArticle) {
-          setArticleLoading(true)
-          try {
-            const data = await webbMediaRequest({
-              action: 'article', learnerId: id, lessonKey, id: approvedArticle.id,
-            })
-            if (active && data.article?.html) setArticleResource(data.article)
-          } finally { if (active) setArticleLoading(false) }
-        }
-      } catch (cause) {
-        if (active) setMediaApprovalError(cause.message || 'Approved media could not be loaded.')
-      }
+    const recover = () => { if (document.visibilityState !== 'hidden') poll.requestSoon() }
+    window.addEventListener('focus', recover)
+    window.addEventListener('online', recover)
+    document.addEventListener('visibilitychange', recover)
+    poll.start()
+    return () => {
+      alive = false
+      poll.dispose()
+      stopArticle()
+      mediaObserverRef.current = null
+      window.removeEventListener('focus', recover)
+      window.removeEventListener('online', recover)
+      document.removeEventListener('visibilitychange', recover)
     }
-    void load()
-    // The facilitator may approve a request from another browser while this lesson is open.
-    // Keep the list in sync but do not replace currently playing resources.
-    return () => { active = false }
-  }, [learnerId, routeLearnerId])
+  }, [phase, mediaLearnerId, currentWebbLessonKey, mediaRun])
 
-  // Synchronize facilitator media decisions made while a learner session is open.
-  // A revoked work video is closed immediately on the next approval sync.
   useEffect(() => {
-    const id = routeLearnerId || learnerId
-    if (!id || !currentWebbLessonKey || phase !== PHASE.CHATTING) return undefined
-    let alive = true
-    const sync = async () => {
-      try {
-        const rows = await webbMediaList(id, currentWebbLessonKey)
-        if (!alive) return
-        setMediaRows(rows)
-        if (videoResource?.videoId && !rows.some((row) =>
-          row.status === 'approved' && row.work_allowed === true &&
-          row.resource?.kind === 'video' && row.resource?.id === videoResource.videoId)) {
-          setMediaOverlay((current) => current === 'video' ? null : current)
-          setVideoResource(null)
-        }
-        const approvedArticle = approvedWebbMedia(rows, 'article')[0]
-        const currentApproved = rows.some((row) => row.status === 'approved' && row.resource?.id === articleResource?.sourceId)
-        if (!currentApproved && articleResource) setArticleResource(null)
-        if (approvedArticle && !currentApproved) {
-          const result = await webbMediaRequest({ action: 'article', learnerId: id, lessonKey: currentWebbLessonKey, id: approvedArticle.id })
-          if (alive && result.article?.html) { setArticleResource(result.article); setArticleKey((n) => n + 1) }
-        }
-        setMediaApprovalError('')
-      } catch (cause) { if (alive) setMediaApprovalError(cause.message || 'Media approvals could not be refreshed.') }
-    }
-    const interval = setInterval(() => { void sync() }, 10000)
-    return () => { alive = false; clearInterval(interval) }
-  }, [phase, routeLearnerId, learnerId, currentWebbLessonKey, videoResource?.videoId, articleResource?.sourceId])
+    mediaObserverRef.current?.priority()
+  }, [mediaRows, mediaOverlay, videoResource?.videoId, articleResource?.sourceId, mediaOverlayPriority])
 
   // ── Objectives: generate when lesson starts ──────────────────────────
   // Generate objectives from the lesson question bank (fired once per lesson).
@@ -2840,9 +2877,7 @@ function WebbPageInner() {
     const activeLk = lesson.lessonKey || lesson.lesson_id || lesson.id
     try { if (activeLk) sessionStorage.setItem('webb_active_lesson_key', activeLk) } catch {}
 
-    // Media is enrichment and can continue loading after the objective/evidence map is ready.
-    preloadResources(lesson)
-  }, [preloadResources, generateObjectives, learnerId, routeLearnerId, routeOccurrenceId, adoptWebbTrackedSession, startWebbSessionPolling])
+  }, [generateObjectives, learnerId, routeLearnerId, routeOccurrenceId, adoptWebbTrackedSession, startWebbSessionPolling])
 
   async function submitWritingAttempt(text, { reuseMessage = null } = {}) {
     if (webbExecutionFencedRef.current || !writingMode || writingEvaluating || chatLoading) return
