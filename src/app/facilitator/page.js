@@ -9,14 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAccessControl } from '@/app/hooks/useAccessControl'
 import GatedOverlay from '@/app/components/GatedOverlay'
-import LessonHistoryOverlay from '@/app/components/syllabus/LessonHistoryOverlay'
-import FacilitatorSyllabusLessonOverlay from '@/app/components/syllabus/FacilitatorSyllabusLessonOverlay'
-import SyllabusReviewOverlay from '@/app/components/syllabus/SyllabusReviewOverlay'
-import SyllabusPlanEditor from '@/app/components/syllabus/SyllabusPlanEditor'
 import SyllabusDocument from '@/app/components/syllabus/SyllabusDocument'
-import SyllabusScheduleDialog from '@/app/components/syllabus/SyllabusScheduleDialog'
-import SyllabusDayActionDialog from '@/app/components/syllabus/SyllabusDayActionDialog'
-import GeneratePortfolioModal from '@/app/components/syllabus/GeneratePortfolioModal'
 import { getSupabaseClient } from '@/app/lib/supabaseClient'
 import { useSyllabusLiveUpdates } from '@/app/hooks/useSyllabusLiveUpdates'
 import { loadLearnerSyllabus } from '@/app/learn/syllabusRead.mjs'
@@ -26,7 +19,6 @@ import { requestFacilitatorPinException } from '@/app/lib/pinGate'
 import { acquirePageScrollLock } from '@/app/lib/scrollLock.mjs'
 import { listLearners } from '@/app/facilitator/learners/clientApi'
 import { persistLearnerSelection } from '@/app/learn/learnerSelection.mjs'
-import LearnersOverlay from '@/app/facilitator/learners/components/LearnersOverlay'
 import { addWeeklyPatternSlot, moveSyllabusWeek, removeWeeklyPatternSlot, startOfSyllabusWeek, syllabusEntitlementsFor, weeklyPatternCapacity } from '@/app/lib/syllabus/timeline.mjs'
 import { buildAutomaticForecastAttemptIdentity, buildForecastViewIdentity, isCurrentForecastResponse } from '@/app/lib/syllabus/forecastRequestIdentity.mjs'
 import { buildLessonSchedulePayload, buildSchedulableLessonOptions, postLessonScheduleWithCapacityPin } from '@/app/lib/syllabus/syllabusScheduling.mjs'
@@ -43,6 +35,17 @@ import { REVIEW_TEACHER_SELECTION_IDS, REVIEW_TEACHERS, normalizeReviewTeacherSe
 import { buildLessonGeneratorReviewHref, buildLessonWorkflowReturnHref } from '@/app/lib/facilitatorLessonWorkflow.mjs'
 import styles from './syllabus/syllabus.module.css'
 import { AUTOMATIC_FORECAST_KEY, automaticForecastEnabled, instructionalForecastMode, instructionalForecastWindow } from '@/app/lib/syllabus/forecastWindow.mjs'
+
+import { deferFacilitatorTool } from './deferFacilitatorTool.jsx'
+
+const LessonHistoryOverlay = deferFacilitatorTool(() => import('@/app/components/syllabus/LessonHistoryOverlay'), 'lesson history')
+const FacilitatorSyllabusLessonOverlay = deferFacilitatorTool(() => import('@/app/components/syllabus/FacilitatorSyllabusLessonOverlay'), 'lesson details')
+const SyllabusReviewOverlay = deferFacilitatorTool(() => import('@/app/components/syllabus/SyllabusReviewOverlay'), 'daily review')
+const SyllabusPlanEditor = deferFacilitatorTool(() => import('@/app/components/syllabus/SyllabusPlanEditor'), 'syllabus editor')
+const SyllabusScheduleDialog = deferFacilitatorTool(() => import('@/app/components/syllabus/SyllabusScheduleDialog'), 'lesson scheduling')
+const SyllabusDayActionDialog = deferFacilitatorTool(() => import('@/app/components/syllabus/SyllabusDayActionDialog'), 'day options')
+const GeneratePortfolioModal = deferFacilitatorTool(() => import('@/app/components/syllabus/GeneratePortfolioModal'), 'portfolio', 'open')
+const LearnersOverlay = deferFacilitatorTool(() => import('@/app/facilitator/learners/components/LearnersOverlay'), 'learners', 'isOpen')
 
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
 const DAY_LABELS = Object.fromEntries(DAYS.map((day) => [day, day[0].toUpperCase() + day.slice(1)]))
