@@ -524,7 +524,7 @@ export default function HeaderBar() {
 					<Link ref={brandLinkRef} href="/" style={{ display:'inline-flex', alignItems:'center', gap:BRAND_GAP, textDecoration:'none', color:'inherit' }}>
 						<Image
 							ref={brandImgRef}
-							src="/ms-sonoma.png"
+							src="/ms-sonoma-96.png"
 							alt="Ms. Sonoma logo"
 							width={40}
 							height={40}

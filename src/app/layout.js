@@ -11,14 +11,14 @@ export const metadata = {
   icons: {
     icon: [
       // Put branded PNG first so most browsers prefer it for the tab icon.
-      { url: '/ms-sonoma.png', type: 'image/png', sizes: '32x32' },
+      { url: '/ms-sonoma-32.png', type: 'image/png', sizes: '32x32' },
       { url: '/favicon.ico', sizes: 'any' } // fallback / legacy
     ],
     shortcut: [
-      { url: '/ms-sonoma.png', type: 'image/png' }
+      { url: '/ms-sonoma-32.png', type: 'image/png', sizes: '32x32' }
     ],
     apple: [
-      { url: '/ms-sonoma.png', type: 'image/png', sizes: '180x180' }
+      { url: '/ms-sonoma-180.png', type: 'image/png', sizes: '180x180' }
     ]
   }
 }

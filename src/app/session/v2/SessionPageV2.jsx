@@ -9402,15 +9402,8 @@ function SessionPageV2Inner() {
             loop
             playsInline
             webkit-playsinline="true"
-            preload="auto"
-            onLoadedMetadata={() => {
-              try {
-                // Seek to first frame without pausing to keep video ready for immediate playback
-                if (videoRef.current && videoRef.current.paused) {
-                  try { videoRef.current.currentTime = 0; } catch {}
-                }
-              } catch {}
-            }}
+            poster="/media/ms-sonoma-poster.jpg"
+            preload="metadata"
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'top center' }}
           />
           
