@@ -71,7 +71,7 @@ test('different mathematical values are not accepted just because wording is sim
 })
 
 test('Slate review/drill checks math equivalence before semantic AI judging', () => {
-  const source = fs.readFileSync(path.resolve('src/app/session/slate/page.jsx'), 'utf8')
+  const source = fs.readFileSync(path.resolve('src/app/session/slate/SlateDrillExperience.jsx'), 'utf8')
   const equivalenceIndex = source.indexOf('slateMathAnswersEquivalent(learnerAnswer')
   const judgeIndex = source.indexOf("fetch('/api/judge-short-answer'", equivalenceIndex)
   assert.ok(equivalenceIndex >= 0)

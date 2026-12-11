@@ -61,7 +61,7 @@ test('music does not issue overlapping play calls while waiting to start', async
 
 
 test('both Slate music views report playback failures instead of swallowing them', () => {
-  const drill = readFileSync('src/app/session/slate/page.jsx', 'utf8')
+  const drill = readFileSync('src/app/session/slate/SlateDrillExperience.jsx', 'utf8')
   const liftoff = readFileSync('src/app/session/slate/SlateLiftoffExperience.jsx', 'utf8')
   assert.match(drill, /startSlateMusicPlayback\(audio/)
   assert.match(liftoff, /startSlateMusicPlayback\(audio/)

@@ -108,7 +108,7 @@ test('Webb completion waits for canonical success while Slate never creates inst
   assert.match(webb, /canonicalSessionRef\.current = \{ id: tracked\.id,[^\n]*occurrenceId: tracked\.occurrenceId \}/)
   assert.match(webb, /Retry completion/)
 
-  const slate = fs.readFileSync(path.resolve('src/app/session/slate/page.jsx'), 'utf8')
+  const slate = fs.readFileSync(path.resolve('src/app/session/slate/SlateDrillExperience.jsx'), 'utf8')
   assert.match(slate, /authorizeProtectedOccurrence/)
   assert.match(slate, /authorizedOccurrenceRef\.current = authorization\.occurrenceId/)
   assert.doesNotMatch(slate, /startProtectedInstructionalSession|startLessonSession|endLessonSession|complete_lesson_session/)

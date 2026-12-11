@@ -34,7 +34,7 @@ test('learner-history and learner completion count consume the shared resolved s
   const route = fs.readFileSync(path.resolve('src/app/api/learner/lesson-history/route.js'), 'utf8')
   const lessons = fs.readFileSync(path.resolve('src/app/learn/LearnerHome.js'), 'utf8')
   const webb = fs.readFileSync(path.resolve('src/app/session/webb/page.jsx'), 'utf8')
-  const slate = fs.readFileSync(path.resolve('src/app/session/slate/page.jsx'), 'utf8')
+  const slate = fs.readFileSync(path.resolve('src/app/session/slate/SlateDrillExperience.jsx'), 'utf8')
 
   assert.match(route, /resolveLessonSessionLifecycle\(session, eventsBySession\.get\(session\.id\) \|\| \[\]\)\.status/)
   assert.doesNotMatch(route, /status: endedAt \? 'completed'/)

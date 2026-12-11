@@ -83,7 +83,7 @@ test('durably started and completed recovery permits a different clean held-out 
 })
 
 test('Slate records shared recovery boundaries without exposing a future held-out item to teaching', () => {
-  const slate = fs.readFileSync(path.resolve('src/app/session/slate/page.jsx'), 'utf8')
+  const slate = fs.readFileSync(path.resolve('src/app/session/slate/SlateDrillExperience.jsx'), 'utf8')
   const start = slate.indexOf('const teachingPayload = buildRecoveryTeachingPayload')
   const end = slate.indexOf('const ok = writesBeforeRecovery', start)
   const recoveryStart = slate.slice(start, end)
@@ -125,7 +125,7 @@ test('Daily and Weekly runs route into Slate while protected APIs remain authori
 
 test('legacy point mastery fails closed and Slate never calls instructional completion', () => {
   const client = fs.readFileSync(path.resolve('src/app/lib/masteryClient.js'), 'utf8')
-  const slate = fs.readFileSync(path.resolve('src/app/session/slate/page.jsx'), 'utf8')
+  const slate = fs.readFileSync(path.resolve('src/app/session/slate/SlateDrillExperience.jsx'), 'utf8')
   assert.match(client, /legacy_point_mastery_disabled/)
   assert.doesNotMatch(client, /localStorage\.setItem/)
   assert.doesNotMatch(slate, /saveMastery|startLessonSession|endLessonSession|complete_lesson_session/)

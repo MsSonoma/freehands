@@ -1509,7 +1509,7 @@ test('SyllabusDocument keeps rows readable while facilitator controls live in th
 
 test('scheduled and on-demand Slate launches preserve exact occurrence and distinct purpose behavior', () => {
   const home = fs.readFileSync(path.resolve('src/app/learn/LearnerHome.js'), 'utf8')
-  const slate = fs.readFileSync(path.resolve('src/app/session/slate/page.jsx'), 'utf8')
+  const slate = fs.readFileSync(path.resolve('src/app/session/slate/SlateDrillExperience.jsx'), 'utf8')
   assert.match(home, /syllabusItem\?\.practice_occurrence_id \|\| syllabusItem\?\.occurrence_id/)
   assert.match(home, /const runPurpose = syllabusItem\?\.run_purpose \|\| 'practice'/)
   assert.match(home, /purpose=\$\{encodeURIComponent\(runPurpose\)\}/)
