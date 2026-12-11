@@ -8,23 +8,33 @@ export function createSyllabusRevalidator({
   schedule = setTimeout, cancel = clearTimeout,
 }) {
   let dirty = false
+  let initialPending = false
+  let initialSeen = false
+  let initialCovered = false
   let running = false
   let disposed = false
   let timer = null
   const controller = new AbortController()
 
   function arm() {
-    if (disposed || !dirty || running || timer !== null || isBlocked()) return
+    if (disposed || (!dirty && !initialPending) || running || timer !== null || isBlocked()) return
     timer = schedule(() => { timer = null; void flush() }, delay)
   }
 
   async function flush() {
-    if (disposed || !dirty || running || isBlocked()) return
+    if (disposed || (!dirty && !initialPending) || running || isBlocked()) return
+    const regular = dirty
+    const initial = initialPending
     dirty = false
+    initialPending = false
+    const stillNeeded = () => !disposed && (regular || (initial && !initialCovered))
     running = true
     try {
       // A page can defer application if an editor opened during the fetch.
-      if (await refresh(controller.signal) === false && isBlocked()) dirty = true
+      if (stillNeeded() && await refresh(controller.signal, stillNeeded) === false && isBlocked()) {
+        if (regular) dirty = true
+        if (initial && !initialCovered) initialPending = true
+      }
     } catch {
       // Existing page/UI owns errors. Focus or connection fallback retries.
     } finally {
@@ -34,7 +44,23 @@ export function createSyllabusRevalidator({
   }
 
   return {
-    invalidate() { if (!disposed) { dirty = true; arm() } },
+    invalidate(reason) {
+      if (disposed) return
+      if (reason === 'initial-subscription') {
+        initialSeen = true
+        if (!initialCovered) initialPending = true
+      } else dirty = true
+      arm()
+    },
+    // Only startup reads begun after the first subscription can replace its catch-up.
+    // Reconnects, real changes, and manual requests are never cleared here.
+    hasInitialCatchup() { return !disposed && initialSeen && !initialCovered },
+    coverInitialCatchup() {
+      if (disposed) return
+      initialCovered = true
+      initialPending = false
+      if (!dirty && timer !== null) { cancel(timer); timer = null }
+    },
     resume: arm,
     dispose() {
       disposed = true
@@ -47,6 +73,7 @@ export function createSyllabusRevalidator({
 export function connectSyllabusSignal({ client, learnerId, onInvalidate, onStatus = () => {} }) {
   if (!client || !UUID.test(String(learnerId || ''))) return () => {}
   let disposed = false
+  let subscribedOnce = false
   const channel = client.channel(`syllabus-signal:${learnerId}`)
   const invalidate = ({ new: row } = {}) => {
     if (!disposed && row?.learner_id === learnerId) onInvalidate()
@@ -60,7 +87,11 @@ export function connectSyllabusSignal({ client, learnerId, onInvalidate, onStatu
     if (disposed) return
     onStatus(status)
     // Catch events while offline or between the initial read and subscribe.
-    if (status === 'SUBSCRIBED') onInvalidate()
+    if (status === 'SUBSCRIBED') {
+      const reason = subscribedOnce ? 'reconnect' : 'initial-subscription'
+      subscribedOnce = true
+      onInvalidate(reason)
+    }
   })
   return () => { disposed = true; void client.removeChannel(channel) }
 }

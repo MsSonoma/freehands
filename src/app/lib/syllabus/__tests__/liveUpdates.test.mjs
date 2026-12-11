@@ -144,3 +144,74 @@ test('learner and facilitator converge on the committed revision after an event 
   assert.equal(learner.current(), 'three')
   learner.close(); facilitator.close()
 })
+
+test('a successful startup read after first subscribe covers just the redundant catch-up', async () => {
+  const timer = clock()
+  let reads = 0
+  const queue = createSyllabusRevalidator({ schedule: timer.schedule, cancel: timer.cancel, refresh: async () => { reads++ } })
+  assert.equal(queue.hasInitialCatchup(), false)
+  queue.invalidate('initial-subscription')
+  assert.equal(queue.hasInitialCatchup(), true)
+  queue.coverInitialCatchup()
+  timer.tick(); await drain()
+  assert.equal(reads, 0)
+  queue.invalidate('reconnect')
+  timer.tick(); await drain()
+  assert.equal(reads, 1)
+  queue.dispose()
+})
+
+test('an actual change overlapping startup still refreshes even after the initial catch-up is covered', async () => {
+  const timer = clock()
+  let reads = 0
+  const queue = createSyllabusRevalidator({ schedule: timer.schedule, cancel: timer.cancel, refresh: async () => { reads++ } })
+  queue.invalidate('initial-subscription')
+  queue.invalidate()
+  queue.coverInitialCatchup()
+  timer.tick(); await drain()
+  assert.equal(reads, 1)
+  queue.dispose()
+})
+
+test('a queued initial refresh rechecks its receipt after waiting for the active startup request', async () => {
+  const timer = clock()
+  let release, reads = 0
+  const startup = new Promise(resolve => { release = resolve })
+  const queue = createSyllabusRevalidator({
+    schedule: timer.schedule, cancel: timer.cancel,
+    refresh: async (signal, stillNeeded) => { await startup; if (!signal.aborted && stillNeeded()) reads++ },
+  })
+  queue.invalidate('initial-subscription')
+  timer.tick()
+  queue.coverInitialCatchup()
+  release()
+  await drain()
+  assert.equal(reads, 0)
+  queue.dispose()
+})
+
+test('late initial connection or failed startup does not lose the catch-up request', async () => {
+  const timer = clock()
+  let reads = 0
+  const queue = createSyllabusRevalidator({ schedule: timer.schedule, cancel: timer.cancel, refresh: async () => { reads++ } })
+  assert.equal(queue.hasInitialCatchup(), false)
+  queue.invalidate('initial-subscription')
+  timer.tick(); await drain()
+  assert.equal(reads, 1)
+  queue.dispose()
+})
+
+test('the learner fetches the full Owned catalog on demand, preserving targeted history lookup', () => {
+  const source = readFileSync(new URL('../../../learn/LearnerHome.js', import.meta.url), 'utf8')
+  const start = source.indexOf('// Fetch the full catalog only when someone opens Owned')
+  const end = source.indexOf('// Back-fill metadata', start)
+  const owned = source.slice(start, end)
+  assert.ok(start > 0 && end > start)
+  assert.match(owned, /listTab !== 'owned'/)
+  assert.match(owned, /\/api\/facilitator\/lessons\/list/)
+  assert.match(owned, /signal: controller\.signal/)
+  assert.match(owned, /controller\.abort\(\)/)
+  const targeted = source.slice(end, end + 5000)
+  assert.match(targeted, /\/api\/lessons\/meta/)
+  assert.match(targeted, /\.\.\.scheduledKeys, \.\.\.approvedOwnedKeys/)
+})

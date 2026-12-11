@@ -134,8 +134,9 @@ function LessonsPageInner(){
   useEffect(() => { setSelectedSyllabusReview(null) }, [learnerId])
   const [overlayNoteEditing, setOverlayNoteEditing] = useState(false)
   const [listTab, setListTab] = useState('active') // 'active' | 'recent' | 'owned'
-  const [allGeneratedLessons, setAllGeneratedLessons] = useState([])
-  const [generatedLoading, setGeneratedLoading] = useState(false)
+  const [generatedLibrary, setGeneratedLibrary] = useState(null)
+  const generatedLoading = listTab === 'owned' && generatedLibrary?.learnerId !== learnerId
+  const allGeneratedLessons = useMemo(() => generatedLibrary?.learnerId === learnerId ? generatedLibrary.lessons : [], [generatedLibrary, learnerId])
   const [ownedSubjectFilter, setOwnedSubjectFilter] = useState('')
   const [ownedSort, setOwnedSort] = useState('title-asc')
   const [historyLessons, setHistoryLessons] = useState({}) // lessonKey → metadata for history-only lessons
@@ -287,6 +288,12 @@ function LessonsPageInner(){
   const needsHistory = needsSyllabusHistory({ ...rangeRef.current, today: syllabusPayload?.resolved_today })
   const historyLoading = needsHistory && (syllabusDetail.learnerId !== learnerId || syllabusDetail.view !== 'full') && !syllabusError
 
+  const { captureStartupRead, completeStartupRead } = useSyllabusLiveUpdates({
+    learnerId,
+    enabled: Boolean(learnerId && !isDemoLearnerId(learnerId)),
+    refresh: (signal, stillNeeded) => liveSyllabusRead.current?.(signal, false, stillNeeded),
+  })
+
   useEffect(() => {
     if (!learnerId || isDemoLearnerId(learnerId)) {
       setSyllabusRead({ learnerId: learnerId || '', status: learnerId ? 'ready' : 'idle', payload: null, error: '' })
@@ -325,12 +332,26 @@ function LessonsPageInner(){
       return pending
     }
     setSyllabusRead((previous) => beginSyllabusRead(previous, learnerId))
+    let catchupTicket = null
+    const readStartup = (view) => {
+      catchupTicket = captureStartupRead()
+      return read(view)
+    }
     void load(() => readSyllabusInStages({
-      read, onBase: (payload) => apply(payload, 'base'), onDetails: apply, wantsHistory, isCurrent: current, role: 'learner',
+      read: readStartup,
+      onBase: (payload) => {
+        apply(payload, 'base')
+        if (!payload?.has_active_syllabus) completeStartupRead(catchupTicket)
+      },
+      onDetails: (payload, view) => {
+        apply(payload, view)
+        completeStartupRead(catchupTicket)
+      },
+      wantsHistory, isCurrent: current, role: 'learner',
     }))
-    const refresh = async (signal, onlyHistory = false) => {
+    const refresh = async (signal, onlyHistory = false, stillNeeded = () => true) => {
       while (inFlight && current() && !signal?.aborted) await inFlight
-      if (!current() || signal?.aborted || (onlyHistory && (loadedView === 'full' || !wantsHistory()))) return
+      if (!current() || signal?.aborted || !stillNeeded() || (onlyHistory && (loadedView === 'full' || !wantsHistory()))) return
       const view = wantsHistory() ? 'full' : 'current-details'
       await load(async () => apply(await read(view), view))
     }
@@ -340,17 +361,11 @@ function LessonsPageInner(){
       if (liveSyllabusRead.current === refresh) liveSyllabusRead.current = null
       controller.abort()
     }
-  }, [learnerId, refreshTrigger])
+  }, [learnerId, refreshTrigger, captureStartupRead, completeStartupRead])
 
   useEffect(() => {
     if (needsHistory) void liveSyllabusRead.current?.(null, true)
   }, [needsHistory, learnerId])
-
-  useSyllabusLiveUpdates({
-    learnerId,
-    enabled: Boolean(learnerId && !isDemoLearnerId(learnerId)),
-    refresh: (signal) => liveSyllabusRead.current?.(signal),
-  })
 
   // Clear pending golden key once the target lesson is detected as completed
 
@@ -458,33 +473,31 @@ function LessonsPageInner(){
     })()
   }, [learnerId])
 
-  // Load all facilitator-generated lessons for the Owned tab
+  // Fetch the full catalog only when someone opens Owned. Recent/Syllabus
+  // already load targeted metadata for keys they need, including hidden history.
   useEffect(() => {
-    if (!learnerId || learnerId === 'demo') {
-      setAllGeneratedLessons([])
-      return
-    }
-    let cancelled = false
-    setGeneratedLoading(true)
+    if (!learnerId || isDemoLearnerId(learnerId) || listTab !== 'owned' || generatedLibrary?.learnerId === learnerId) return
+    const controller = new AbortController()
     ;(async () => {
       try {
         const supabase = getSupabaseClient()
         const { data: { session } } = await supabase.auth.getSession()
         const token = session?.access_token
-        if (!token) { if (!cancelled) { setAllGeneratedLessons([]); setGeneratedLoading(false) }; return }
+        if (controller.signal.aborted) return
+        if (!token) { setGeneratedLibrary({ learnerId, lessons: [] }); return }
         const res = await fetch('/api/facilitator/lessons/list', {
           cache: 'no-store',
+          signal: controller.signal,
           headers: { Authorization: `Bearer ${token}` }
         })
-        if (!cancelled) setAllGeneratedLessons(res.ok ? (await res.json()) : [])
+        const lessons = res.ok ? await res.json() : []
+        if (!controller.signal.aborted) setGeneratedLibrary({ learnerId, lessons: Array.isArray(lessons) ? lessons : [] })
       } catch {
-        if (!cancelled) setAllGeneratedLessons([])
-      } finally {
-        if (!cancelled) setGeneratedLoading(false)
+        if (!controller.signal.aborted) setGeneratedLibrary({ learnerId, lessons: [] })
       }
     })()
-    return () => { cancelled = true }
-  }, [learnerId])
+    return () => controller.abort()
+  }, [learnerId, listTab, generatedLibrary?.learnerId])
 
   // Back-fill metadata for history and canonical Syllabus keys not already in
   // allLessons/allGeneratedLessons. Incomplete historical attempts may no
@@ -499,7 +512,9 @@ function LessonsPageInner(){
         ? syllabusPayload.timeline_items
         : (Array.isArray(syllabusPayload?.forecast_items) ? syllabusPayload.forecast_items : [])
     ).map((item) => item?.lesson_key).filter(Boolean)
-    const allHistoryKeys = [...new Set([...completedKeys, ...inProgressKeys, ...syllabusKeys])]
+    const scheduledKeys = Object.keys(scheduledLessons || {})
+    const approvedOwnedKeys = Object.keys(availableLessons || {}).filter(key => availableLessons[key] && key.startsWith('generated/'))
+    const allHistoryKeys = [...new Set([...completedKeys, ...inProgressKeys, ...syllabusKeys, ...scheduledKeys, ...approvedOwnedKeys])]
     if (allHistoryKeys.length === 0) return
 
     // Build the set of keys we already have metadata for
@@ -535,7 +550,7 @@ function LessonsPageInner(){
       } catch {}
     })()
     return () => { cancelled = true }
-  }, [learnerId, lessonHistoryLastCompleted, lessonHistoryInProgress, syllabusPayload, allLessons, allGeneratedLessons])
+  }, [learnerId, lessonHistoryLastCompleted, lessonHistoryInProgress, syllabusPayload, scheduledLessons, availableLessons, allLessons, allGeneratedLessons])
 
   useEffect(() => {
 

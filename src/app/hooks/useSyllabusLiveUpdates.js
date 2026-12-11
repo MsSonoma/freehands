@@ -14,14 +14,14 @@ export function useSyllabusLiveUpdates({ learnerId, enabled, paused = false, ref
     let connected = false
     const visible = () => document.visibilityState !== 'hidden'
     const queue = createSyllabusRevalidator({
-      refresh: (signal) => latest.current.refresh(signal),
+      refresh: (signal, stillNeeded) => latest.current.refresh(signal, stillNeeded),
       isBlocked: () => latest.current.paused || !visible(),
     })
     active.current = queue
     let disconnect = () => {}
     try {
       disconnect = connectSyllabusSignal({
-        client: getSupabaseClient(), learnerId, onInvalidate: () => queue.invalidate(),
+        client: getSupabaseClient(), learnerId, onInvalidate: (reason) => queue.invalidate(reason),
         onStatus: (status) => { connected = status === 'SUBSCRIBED' },
       })
     } catch {
@@ -51,5 +51,13 @@ export function useSyllabusLiveUpdates({ learnerId, enabled, paused = false, ref
   }, [enabled, learnerId])
 
   useEffect(() => { if (!paused) active.current?.resume() }, [paused])
-  return useCallback(() => active.current?.invalidate(), [])
+  const invalidate = useCallback(() => active.current?.invalidate(), [])
+  const captureStartupRead = useCallback(() => {
+    const queue = active.current
+    return queue?.hasInitialCatchup() ? queue : null
+  }, [])
+  const completeStartupRead = useCallback((queue) => {
+    if (queue && active.current === queue) queue.coverInitialCatchup()
+  }, [])
+  return { invalidate, captureStartupRead, completeStartupRead }
 }

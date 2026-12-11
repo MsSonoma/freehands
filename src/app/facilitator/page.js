@@ -307,6 +307,7 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
         getSession: async () => ({ data: { session: { access_token: token } } }),
         view,
       })
+      const baseCatchup = captureStartupRead()
       const shell = await read('base')
       if (!requestIsCurrent()) return
 
@@ -322,6 +323,7 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
       setLoading(false)
 
       if (!shell.has_active_syllabus) {
+        completeStartupRead(baseCatchup)
         setLearningProposal(null)
         setSyllabusHydrated(true)
         return
@@ -335,8 +337,10 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
       } catch {}
 
       const view = needsSyllabusHistory({ ...selectedRange.current, today: shell.resolved_today }) ? 'full' : 'current-details'
+      const detailCatchup = captureStartupRead()
       const json = await read(view)
       if (!requestIsCurrent()) return
+      completeStartupRead(detailCatchup)
 
       setDetailState({ learnerId: id, view, error: '' })
       setSyllabus(json)
@@ -370,7 +374,7 @@ export default function FacilitatorPage({ onNavigate = null, embeddedHref = '' }
   const historyNeeded = needsSyllabusHistory({ ...selectedRange.current, today: syllabus?.resolved_today })
   const historyReady = detailState.learnerId === learnerId && detailState.view === 'full'
   const historyError = detailState.learnerId === learnerId ? detailState.error : ''
-  const queueSyllabusRefresh = useSyllabusLiveUpdates({
+  const { invalidate: queueSyllabusRefresh, captureStartupRead, completeStartupRead } = useSyllabusLiveUpdates({
     learnerId,
     enabled: Boolean(isAuthenticated && learnerId && token),
     paused: liveReadPaused,
