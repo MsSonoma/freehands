@@ -115,7 +115,7 @@ test('only an isolated explicit reserved test enters canonical Liftoff mastery e
 })
 
 test('Liftoff preserves Mr. Slate Focus Flow controls and separates music from speech mute', () => {
-  assert.match(experience, /\/media\/Focus%20Flow\.wav/)
+  assert.match(experience, /SLATE_MUSIC_SRC = LESSON_MUSIC_SOURCES\.slate/)
   assert.match(experience, /mr_slate_background_music_volume/)
   assert.match(experience, /mr_slate_background_music_muted/)
   assert.match(experience, /RIGHT-CLICK OR HOLD FOR VOLUME/)

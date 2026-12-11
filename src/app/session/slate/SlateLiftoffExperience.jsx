@@ -36,6 +36,7 @@ import { beginLessonOpeningTelemetry } from '@/app/lib/lessonOpeningTelemetry.js
 import { playSlateSpeechUntilEnd } from '@/app/lib/slateSpeechPlayback.mjs'
 import { startSlateVideoDuringSpeech, requestSlateSpeechSource } from '@/app/lib/slateMediaRecovery.mjs'
 import { startSlateMusicPlayback } from '@/app/lib/slateMusicPlayback.mjs'
+import { createLessonMusicAudio, LESSON_MUSIC_SOURCES } from '@/app/session/utils/lessonMusic.mjs'
 import { ensurePlaybackAudioSession } from '@/app/session/utils/microphoneSession.js'
 import { formatSlateMathTranscript } from '@/app/lib/slateMathTranscript.mjs'
 import { slateMathWorkspaceResult, insertSlateMathResult } from '@/app/lib/slateMathDraft.mjs'
@@ -111,7 +112,7 @@ import {
   sanitizeVerticalMathWorkingNotes,
 } from '@/lib/math/verticalMathNotes.mjs'
 
-const SLATE_MUSIC_SRC = '/media/Focus%20Flow.wav'
+const SLATE_MUSIC_SRC = LESSON_MUSIC_SOURCES.slate
 const SLATE_MUSIC_DEFAULT_VOLUME = 0.18
 const SLATE_MUSIC_VOLUME_KEY = 'mr_slate_background_music_volume'
 const SLATE_MUSIC_MUTED_KEY = 'mr_slate_background_music_muted'
@@ -626,10 +627,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
     setMusicMuted(storedMuted)
     setMusicPlaybackError('')
 
-    const audio = new Audio(SLATE_MUSIC_SRC)
-    audio.loop = true
-    audio.preload = 'auto'
-    audio.volume = storedVolume
+    const audio = createLessonMusicAudio(SLATE_MUSIC_SRC, { muted: storedMuted, volume: storedVolume })
     musicAudioRef.current = audio
     const ensurePlayback = () => {
       if (musicAudioRef.current !== audio || musicMutedRef.current || !audio.paused) return

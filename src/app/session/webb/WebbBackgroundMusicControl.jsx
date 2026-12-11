@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { lessonMusicTrackSrc, switchLessonMusicTrack } from '../utils/lessonMusic.mjs';
+import { createLessonMusicAudio, LESSON_MUSIC_SOURCES, lessonMusicTrackSrc, switchLessonMusicTrack } from '../utils/lessonMusic.mjs';
 
-const TRACK_SRC = '/media/Almost%20There.wav';
+const TRACK_SRC = LESSON_MUSIC_SOURCES.webb;
 const DEFAULT_VOLUME = 0.18;
 const LONG_PRESS_MS = 550;
 const VOLUME_STORAGE_KEY = 'mrs_webb_background_music_volume';
@@ -57,10 +57,7 @@ export default function WebbBackgroundMusicControl({ compact = false, playTimerA
     setVolume(storedVolume);
     setIsMuted(storedMuted);
 
-    const audio = new Audio(activeTrackSrcRef.current);
-    audio.loop = true;
-    audio.preload = 'auto';
-    audio.volume = storedVolume;
+    const audio = createLessonMusicAudio(activeTrackSrcRef.current, { muted: storedMuted, volume: storedVolume });
     audioRef.current = audio;
 
     const ensurePlayback = () => {

@@ -1,4 +1,20 @@
 // The lesson's regular music returns as soon as the work timer resumes.
+export const LESSON_MUSIC_SOURCES = Object.freeze({
+  sonoma: '/media/quietly-curious.mp3',
+  slate: '/media/focus-flow.mp3',
+  webb: '/media/almost-there.mp3',
+});
+
+export function createLessonMusicAudio(src, { muted = false, volume = 0.18, AudioCtor = globalThis.Audio } = {}) {
+  // Set preload before assigning the source; a saved mute does not need a download.
+  const audio = new AudioCtor();
+  audio.loop = true;
+  audio.preload = muted ? 'none' : 'auto';
+  audio.volume = volume;
+  audio.src = src;
+  return audio;
+}
+
 export const PLAY_TIMER_MUSIC_SRC = '/media/Sunny%20Learning%20Groove.mp3';
 
 export function lessonMusicTrackSrc(defaultSrc, playTimerActive = false) {
@@ -10,11 +26,11 @@ export function switchLessonMusicTrack(audio, nextSrc, { muted = false, volume =
   if (!audio) return;
   try { audio.pause(); } catch {}
   try {
-    audio.src = nextSrc;
     audio.loop = true;
-    audio.preload = 'auto';
+    audio.preload = muted ? 'none' : 'auto';
     audio.volume = volume;
-    audio.load();
+    audio.src = nextSrc;
+    if (!muted) audio.load();
   } catch {
     return;
   }

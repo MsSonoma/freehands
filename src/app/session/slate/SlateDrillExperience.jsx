@@ -46,6 +46,7 @@ import ReviewTeacherVideoStage from './ReviewTeacherVideoStage'
 import { playSlateSpeechUntilEnd } from '@/app/lib/slateSpeechPlayback.mjs'
 import { startSlateVideoDuringSpeech, requestSlateSpeechSource } from '@/app/lib/slateMediaRecovery.mjs'
 import { startSlateMusicPlayback } from '@/app/lib/slateMusicPlayback.mjs'
+import { createLessonMusicAudio, LESSON_MUSIC_SOURCES } from '@/app/session/utils/lessonMusic.mjs'
 import { ensurePlaybackAudioSession } from '@/app/session/utils/microphoneSession.js'
 import { MasteryEvidenceClient } from '@/app/lib/masteryEvidence/client.js'
 import { STAGE_6_EVIDENCE_EVENT_TYPES } from '@/app/lib/masteryEvidence/constants.js'
@@ -71,7 +72,7 @@ const QUESTION_SECONDS = 15
 const SCORE_GOAL = 10
 const FEEDBACK_DELAY_MS = 2000
 const RESHUFFLE_THRESHOLD = 0.2 // reshuffle when only 20% of deck remains
-const SLATE_MUSIC_SRC = '/media/Focus%20Flow.wav'
+const SLATE_MUSIC_SRC = LESSON_MUSIC_SOURCES.slate
 const SLATE_MUSIC_DEFAULT_VOLUME = 0.18
 const SLATE_MUSIC_VOLUME_KEY = 'mr_slate_background_music_volume'
 const SLATE_MUSIC_MUTED_KEY = 'mr_slate_background_music_muted'
@@ -610,10 +611,7 @@ export default function SlateDrillExperience() {
     setSlateMusicMuted(storedMuted)
     setSlateMusicPlaybackError('')
 
-    const audio = new Audio(SLATE_MUSIC_SRC)
-    audio.loop = true
-    audio.preload = 'auto'
-    audio.volume = storedVolume
+    const audio = createLessonMusicAudio(SLATE_MUSIC_SRC, { muted: storedMuted, volume: storedVolume })
     slateMusicAudioRef.current = audio
 
     const ensurePlayback = () => {
