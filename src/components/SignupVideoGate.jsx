@@ -14,7 +14,6 @@ import { markSignupVideoCompleted } from '@/app/lib/tutorialGuards';
 export default function SignupVideoGate() {
   const router = useRouter();
   const videoRef = useRef(null);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [videoWatched, setVideoWatched] = useState(false);
   const [completing, setCompleting] = useState(false);
@@ -103,6 +102,8 @@ export default function SignupVideoGate() {
             controls
             style={styles.video}
             playsInline
+            preload="metadata"
+            poster="/media/signup-intro-poster.jpg"
           >
             <source src="/media/Intro%20Video.mp4" type="video/mp4" />
             Your browser does not support the video player.
