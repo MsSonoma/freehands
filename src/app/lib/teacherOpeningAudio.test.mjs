@@ -13,7 +13,8 @@ test('handoff waits for an already playing recording without overlapping teachin
   const audio = fakeAudio();
   const handle = startTeacherRecordedOpening('slate', { audioFactory(url) { assert.equal(url, '/audio/slate-opening-v1.mp3'); return audio; } });
   audio.dispatchEvent(new Event('playing'));
-  const { ready, heardGreeting } = handle.handoff();
+  const { ready, heardGreeting, isPlaying } = handle.handoff();
+  assert.equal(isPlaying(), true);
   let completed = false;
   ready.then(() => { completed = true; });
   await Promise.resolve();
@@ -22,6 +23,7 @@ test('handoff waits for an already playing recording without overlapping teachin
   audio.dispatchEvent(new Event('ended'));
   await ready;
   assert.equal(completed, true);
+  assert.equal(isPlaying(), false);
 });
 
 test('blocked, muted, or late recordings never delay a fast lesson', async () => {
@@ -30,6 +32,7 @@ test('blocked, muted, or late recordings never delay a fast lesson', async () =>
   await Promise.resolve();
   const b = rejected.handoff();
   assert.equal(b.heardGreeting, false);
+  assert.equal(b.isPlaying(), false);
   await b.ready;
   assert.equal(blocked.pauses, 1);
   const pending = fakeAudio();
@@ -50,6 +53,7 @@ test('leaving or muting during a recording releases the handoff safely', async (
   handle.cancel(); handle.cancel();
   await next.ready;
   assert.equal(next.heardGreeting, true);
+  assert.equal(next.isPlaying(), false);
   assert.equal(audio.pauses, 1);
 });
 

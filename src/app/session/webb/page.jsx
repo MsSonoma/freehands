@@ -45,6 +45,7 @@ import { normalizeFacilitatorQuestionCandidate } from '@/app/lib/facilitatorOver
 import { endLessonSession } from '@/app/lib/sessionTracking'
 import { useSessionTracking } from '@/app/hooks/useSessionTracking'
 import { omitStandaloneTeacherHello, startTeacherRecordedOpening } from '@/app/lib/teacherOpeningAudio.mjs'
+import TeacherOpeningPreview from '@/app/components/TeacherOpeningPreview'
 import { beginLessonOpeningTelemetry } from '@/app/lib/lessonOpeningTelemetry.js'
 import { getProtectedBrowserSessionId, loadOwnedInstructionalLesson, startProtectedInstructionalSession } from '@/app/lib/syllabus/executionClient'
 import { MasteryEvidenceClient } from '@/app/lib/masteryEvidence/client.js'
@@ -264,6 +265,7 @@ function WebbPageInner() {
   const [storageError, setStorageError] = useState('')
   const [startupError, setStartupError] = useState('')
   const [startupStatus, setStartupStatus] = useState('')
+  const [openingPreview, setOpeningPreview] = useState('')
   const retryTurnRef = useRef(null)
   const cachedResearchGradeRef = useRef(null)
   const pendingWritingReviewRef = useRef(null)
@@ -2709,6 +2711,7 @@ function WebbPageInner() {
     openingTelemetryRef.current = openingProbe
     openingProbe?.setKind('greeting')
     setStartupStatus('Preparing the lesson...')
+    setOpeningPreview('')
     setCheckError('')
     setStorageError('')
     setPhase(PHASE.STARTING)
@@ -2865,8 +2868,12 @@ function WebbPageInner() {
       const request = () => requestWebbVoice(reply)
       preparedSpeech = (openingProbe ? openingProbe.span('synthesisMs', request) : request()).catch(() => null)
     }
+    // Read the prompt early; teaching speech and learner input still wait.
+    if (handoff?.isPlaying() && reply) setOpeningPreview(reply)
     await handoff?.ready
-    if (run !== runGenerationRef.current || webbExecutionFencedRef.current) return
+    if (run !== runGenerationRef.current) return
+    setOpeningPreview('')
+    if (webbExecutionFencedRef.current) return
     const firstMsg = objectivePromptMessage(reply, 0, startupObjectives[0], data?.objectivePrompt)
     setChatMessages([firstMsg])
     addMsg(reply, {}, openingProbe, preparedSpeech)
@@ -4738,9 +4745,10 @@ function WebbPageInner() {
             />
           )}
 
-          {/* STARTING phase: show a loading indicator while the opening greeting is being fetched */}
+          {/* Show prepared text during the recorded hello, otherwise keep the loading indicator. */}
           {phase === PHASE.STARTING && (
             <div style={{ flex: '1 1 0', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f9fafb' }}>
+              {openingPreview ? <TeacherOpeningPreview text={openingPreview} onSkip={() => recordedWelcomeRef.current?.cancel()} /> : (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'flex-end', gap: 7 }}>
                   <span style={{ fontSize: 24, lineHeight: 1 }} aria-hidden>&#128105;&#127995;&#8205;&#127979;</span>
@@ -4756,6 +4764,7 @@ function WebbPageInner() {
                   {startupStatus || 'Preparing the lesson...'}
                 </span>
               </div>
+              )}
             </div>
           )}
 

@@ -11,7 +11,7 @@ export function startTeacherRecordedOpening(teacher, {
   maxMs = 9000,
   openingProbe = null,
 } = {}) {
-  const fallback = { cancel() {}, handoff() { return { heardGreeting: false, ready: Promise.resolve() }; } };
+  const fallback = { cancel() {}, handoff() { return { heardGreeting: false, ready: Promise.resolve(), isPlaying: () => false }; } };
   const asset = TEACHER_RECORDED_OPENINGS[teacher];
   if (!asset || !canPlay()) return fallback;
   const probe = openingProbe?.fork();
@@ -49,7 +49,7 @@ export function startTeacherRecordedOpening(teacher, {
     cancel,
     handoff() {
       if (!started) cancel();
-      return { heardGreeting: started, ready };
+      return { heardGreeting: started, ready, isPlaying: () => started && !finished };
     },
   };
 }

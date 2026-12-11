@@ -32,6 +32,7 @@ import { separateLiftoffTranscriptQuestion, prepareSlateLiftoffAdvance, restoreS
 import { resolveSlateLineHelpTarget, slateLineHelpHistory } from '@/app/lib/slateLineHelp.mjs'
 import { advanceSlateIntroTeaching, createSlateIntroTeaching, restoreSlateIntroTeaching } from '@/app/lib/slateIntroTeaching.mjs'
 import { omitStandaloneTeacherHello, startTeacherRecordedOpening } from '@/app/lib/teacherOpeningAudio.mjs'
+import TeacherOpeningPreview from '@/app/components/TeacherOpeningPreview'
 import { beginLessonOpeningTelemetry } from '@/app/lib/lessonOpeningTelemetry.js'
 import { playSlateSpeechUntilEnd } from '@/app/lib/slateSpeechPlayback.mjs'
 import { startSlateVideoDuringSpeech, requestSlateSpeechSource } from '@/app/lib/slateMediaRecovery.mjs'
@@ -368,6 +369,7 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
   const introSpeechRef = useRef(null)
   const openingTelemetryRef = useRef(null)
   const recordedOpeningRef = useRef(null)
+  const [openingPreview, setOpeningPreview] = useState("")
   const preparedOpeningSpeechRef = useRef(null)
   const introTeachingRef = useRef(null)
   const introAdvanceLockRef = useRef(false)
@@ -1534,8 +1536,12 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
           const request = () => requestSlateSpeechSource('/api/slate-tts', firstLine)
           preparedOpeningSpeechRef.current = (openingProbe ? openingProbe.span('synthesisMs', request) : request()).catch(() => null)
         }
+        // Reveal prepared text without releasing speech or changing lesson state.
+        if (handoff?.isPlaying() && firstLine) setOpeningPreview(firstLine)
         await handoff?.ready
-        if (cancelled || snapshotService.writesFenced) return
+        if (cancelled) return
+        setOpeningPreview("")
+        if (snapshotService.writesFenced) return
         setLesson(loadedLesson)
         setLiftoff(initialState)
         setSlateText(learnerMessage)
@@ -2946,7 +2952,9 @@ export default function SlateLiftoffExperience({ learnerId, lessonKey, occurrenc
   }
 
   if (phase === 'loading' || phase === 'preparing_test') {
-    return <div style={{ minHeight: '100vh', background: C.bg, color: C.muted, display: 'grid', placeItems: 'center', fontFamily: C.font }}>{phase === 'preparing_test' ? 'PREPARING OBJECTIVE-ALIGNED TEST...' : 'PREPARING LIFTOFF...'}</div>
+    return <div style={{ minHeight: '100vh', background: C.bg, color: C.muted, display: 'grid', placeItems: 'center', fontFamily: C.font }}>{phase === 'loading' && openingPreview ? (
+      <TeacherOpeningPreview text={openingPreview} onSkip={() => recordedOpeningRef.current?.cancel()} />
+    ) : phase === 'preparing_test' ? 'PREPARING OBJECTIVE-ALIGNED TEST...' : 'PREPARING LIFTOFF...'}</div>
   }
 
   if (phase === 'error') {
